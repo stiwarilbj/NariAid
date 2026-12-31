@@ -1,8 +1,8 @@
 # NariAid
 
-A private cycle and wellness journal with a calendar, insights and Ask Nari.
+**[Open NariAid website](https://stiwarilbj.github.io/NariAid/)**
 
-**[Open NariAid on GitHub Pages](https://stiwarilbj.github.io/NariAid/)**
+A private cycle and wellness journal with a calendar, insights and Ask Nari.
 
 Pages works without an account. Ask Nari searches your browser journal locally. Use **Privacy** to export, import or erase entries. To sync across devices, sign in on the hosted app and choose **Save to cloud** or **Load cloud journal** in Privacy. On Pages, export a backup first and import it in the hosted journal. Sync is opt-in and detects conflicting updates.
 
