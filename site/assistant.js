@@ -52,12 +52,29 @@
       if (selected.length) return { text: education[selected[0][0]], sources: [] };
       return { text: 'Ask about your sleep, mood, energy, symptoms, period or recent check-ins. I can summarize your saved entries here in your browser.', sources: [] };
     }
+    if (selected.some(([key]) => key === 'period') && /\b(next|estimate|phase|prediction|when)\b/i.test(question) && !cycle) {
+      return { text: 'Set up your cycle first to see an estimate. Cycle timing can vary.', sources: [] };
+    }
     if (selected.some(([key]) => key === 'period') && /\b(next|estimate|phase|prediction|when)\b/i.test(question) && cycle) {
       return { text: 'Your next period is estimated around ' + cycle.next + ', with current cycle day ' + cycle.day + ' of ' + cycle.length + '. Timing can vary. This estimate is unsuitable for contraception.', sources: ['Cycle settings'] };
     }
     const generic = /\b(check.ins?|logs?|entries|records?|summary|summarize|trends?|patterns?|compare)\b/i.test(question);
     const requested = selected.length ? selected : generic ? fields.slice(0, 3) : [];
-    if (!requested.length) return { text: 'Ask about a recorded field such as sleep, mood, energy or symptoms.', sources: [] };
+    if (!requested.length) {
+      // Search the current notes and symptoms for specific words, entirely on this device.
+      const ignored = new Set('what when where which that this have has had did does were was about with from into were been some show find tell more much many days last past week weeks month months mention mentioned write wrote recorded record notes journal'.split(' '));
+      const terms = [...new Set((question.toLowerCase().match(/[a-z]{3,}/g) || []).filter(word => !ignored.has(word)))];
+      const hits = data.entries.filter(entry => !range || (entry.date >= range[0] && entry.date <= range[1]))
+        .map(entry => {
+          const body = (String(entry.symptoms || '') + ' ' + String(entry.notes || '')).toLowerCase();
+          return { entry, score: terms.filter(term => body.includes(term)).length };
+        }).filter(hit => hit.score > 0)
+        .sort((a, b) => b.score - a.score || b.entry.date.localeCompare(a.entry.date));
+      if (!hits.length) return { text: 'I could not find matching notes or symptoms. Try a specific word from a check-in.', sources: [] };
+      const top = hits.slice(0, 5);
+      return { text: 'Matching check-ins:\n' + top.map(({ entry }) => entry.date + ' · ' + [entry.symptoms, entry.notes].filter(Boolean).join(' · ').slice(0, 300)).join('\n'),
+        sources: top.map(({ entry }) => entry.date) };
+    }
     const entries = [...data.entries]
       .filter(entry => !range || (entry.date >= range[0] && entry.date <= range[1]))
       .sort((a, b) => b.date.localeCompare(a.date));

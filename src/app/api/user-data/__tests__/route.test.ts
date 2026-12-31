@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     chatGenerationAttempt: vi.fn(),
     healthKnowledgeChunk: vi.fn(),
     aiPreference: vi.fn(),
+    browserJournal: vi.fn(),
     activityLog: vi.fn(),
     calendarEvent: vi.fn(),
     reminder: vi.fn(),

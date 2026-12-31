@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'scripts/configure-pages.mjs'
+      - 'tests/pages.test.cjs'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -25,6 +27,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test Pages features
+        run: node --test tests/pages.test.cjs
+      - name: Configure Google sign-in
+        run: node scripts/configure-pages.mjs
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

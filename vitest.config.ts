@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import path from 'path'
 
 export default defineConfig({
@@ -8,7 +8,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     clearMocks: true,
-    setupFiles: ['./src/test/setup.ts'],
+    exclude: [...configDefaults.exclude, 'tests/**'],
+    setupFiles: ['./tests/vitest-setup.ts'],
     coverage: { reporter: ['text', 'json', 'html'] },
   },
 })

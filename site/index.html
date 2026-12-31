@@ -4,13 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf7f4">
-  <meta name="nariaid-signin" content="https://nari-aid.vercel.app/api/auth/signin">
   <meta name="description" content="NariAid is a private, browser-based cycle and wellness journal. Track check-ins and explore your patterns at your own pace.">
   <title>NariAid | Cycle &amp; wellness journal</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=2">
-  <script src="./assistant.js?v=1" defer></script>
-  <script src="./app.js?v=6" defer></script>
+  <script src="./config.js" defer></script>
+  <script src="./google-cloud.js?v=1" defer></script>
+  <script src="./journal-store.js?v=1" defer></script>
+  <script src="./assistant.js?v=2" defer></script>
+  <script src="./gemini.js?v=1" defer></script>
+  <script src="./app.js?v=7" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -23,7 +26,7 @@
       <nav id="navigation" class="navigation"></nav>
       <div class="workspace" id="workspace"></div>
     </aside>
-    <main id="main" class="main" tabindex="-1"></main>
+    <main id="main" class="main" tabindex="-1"><p>Loading your journal…</p></main>
   </div>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div id="notice" class="notice" role="status" aria-live="polite"></div>

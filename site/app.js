@@ -1,4 +1,4 @@
-/* NariAid Pages: all personal data stays in this browser's local storage. */
+/* NariAid Pages: local journal with optional, user-authorized Drive sync. */
 (() => {
   'use strict';
   const $ = (selector) => document.querySelector(selector);
@@ -38,7 +38,6 @@
     ['overview', 'Overview', 'home'], ['calendar', 'Cycle calendar', 'calendar'],
     ['journal', 'Health journal', 'book'], ['insights', 'Insights', 'chart'], ['ask', 'Ask Nari', 'heart'], ['privacy', 'Privacy', 'shield']
   ];
-  const storageKey = 'nariaid-pages-private-v1';
   const emptyData = () => ({ version: 1, cycle: null, entries: [] });
   function exampleData() {
     const rows = [
@@ -77,7 +76,6 @@
     return { version: 1, cycle, entries };
   }
   let privateData = null;
-  try { const saved = localStorage.getItem(storageKey); if (saved) privateData = cleanData(JSON.parse(saved)); } catch (_) { /* Unavailable or invalid storage: do not overwrite it automatically. */ }
   let demo = false;
   let data = privateData || emptyData();
   let page = nav.some(([id]) => location.hash === '#' + id) ? location.hash.slice(1) : 'overview';
@@ -87,19 +85,22 @@
   let noticeTimer;
   let assistantMessages = [];
   let messageSequence = 0;
-  const hosted = location.pathname === '/local/index.html';
-  const syncKey = 'nariaid-cloud-sync-v1';
-  let cloud = { status: hosted ? 'checking' : 'local', userId: '', revision: 0, enabled: false, busy: false };
+  let guideBusy = false;
+  const googleCloud = window.NariAidGoogle;
+  let cloud = { enabled: false, busy: false, file: null };
   let syncTimer;
+  let syncEpoch = 0;
   let syncedSnapshot = '';
   function notify(message) {
     const el = $('#notice'); el.textContent = message; el.classList.add('visible');
     clearTimeout(noticeTimer); noticeTimer = setTimeout(() => el.classList.remove('visible'), 3500);
   }
-  function save() {
+  async function save() {
     if (demo) return true;
-    try { localStorage.setItem(storageKey, JSON.stringify(data)); privateData = data; queueCloudSave(); return true; }
-    catch (_) { notify('Browser storage is unavailable. Export a backup from Privacy.'); return false; }
+    try {
+      await window.NariAidStore.write(data);
+      privateData = data; queueCloudSave(); return true;
+    } catch (_) { notify('Browser storage is unavailable. Export a backup from Privacy.'); return false; }
   }
   function go(id) {
     if (!nav.some(([key]) => key === id)) return;
@@ -252,106 +253,62 @@
       </div></section></div>`;
   }
   function askNari() {
-    const messages = assistantMessages.map(message => `<div class="chat-message ${message.role}" data-message-id="${message.id || ''}"><strong>${message.role === 'user' ? 'You' : 'Ask Nari'}</strong><p>${esc(message.text)}</p>${message.sources?.length ? `<small>Sources · ${esc(message.sources.join(', '))}</small>` : ''}</div>`).join('');
+    const messages = assistantMessages.map(message => `<div class="chat-message ${message.role}" data-message-id="${message.id || ''}"><strong>${message.role === 'user' ? 'You' : 'Ask Nari'}</strong><p>${esc(message.text)}</p>${message.sources?.length ? `<small>Sources · ${esc(message.sources.join(', '))}</small>` : ''}${message.url ? `<small><a href="${esc(message.url)}" target="_blank" rel="noopener noreferrer">Read the NHS guide</a></small>` : ''}</div>`).join('');
     return heading('Ask Nari', 'Ask about patterns in your journal. Answers use your current local entries.') +
       `<section class="panel chat-panel"><div class="panel-head"><h2>Journal assistant</h2><button class="btn outline small" data-action="clear-chat" ${assistantMessages.length ? '' : 'disabled'}>Clear chat</button></div>
-      <p class="chart-caption">${cloud.enabled ? 'Synced journal searches use the NariAid server.' : 'Search runs in this browser.'} Chat is cleared when you leave or reload this page. Guidance is informational.</p>
+      <p class="chart-caption">Search runs in this browser. Chat is cleared when you leave or reload this page. Guidance is informational.</p>
       <div class="chat-messages" role="log" aria-live="polite">${messages || '<p>Try “What was my average sleep in the last 7 days?”</p>'}</div>
       <div class="actions chat-suggestions">${['Summarize my recent check-ins', 'What is my average mood?', 'When is my next period?'].map(question => `<button class="btn outline small" data-action="ask-suggestion" data-question="${esc(question)}">${esc(question)}</button>`).join('')}</div>
-      <form id="ask-form"><label class="field">Your question<input name="question" maxlength="1000" required placeholder="Ask about your journal"></label><button class="btn" type="submit">Send</button></form></section>`;
+      <form id="ask-form"><label class="field">Your question<input name="question" maxlength="1000" required placeholder="Ask about your journal"></label><button class="btn" type="submit">Send</button></form></section>
+      <section class="panel"><h2>General health guide</h2>
+      <p>Get a short summary of a public reference with your optional Gemini key. Your question and journal entries are never sent to Gemini.</p>
+      ${window.NariAidGemini.configured() ? `<form id="guide-form"><label class="field">Topic<select name="topic">${window.NariAidGemini.topics.map(t => `<option value="${t.id}">${t.label}</option>`).join('')}</select></label><button class="btn" type="submit" ${guideBusy ? 'disabled' : ''}>${guideBusy ? 'Preparing guide…' : 'Get general guide'}</button></form>` : '<button class="btn outline" data-action="gemini-key">Add Gemini API key</button>'}</section>`;
   }
-  async function askQuestion(question) {
+  function askQuestion(question) {
     const text = String(question || '').trim().slice(0, 1000);
     if (!text) return;
     const answer = window.NariAidLocalAssistant.answer(text, data, cycleInfo());
-    const reply = { role: 'assistant', id: ++messageSequence, ...answer };
-    assistantMessages.push({ role: 'user', text }, reply);
+    assistantMessages.push({ role: 'user', text }, { role: 'assistant', id: ++messageSequence, ...answer });
     render();
     $('#ask-form input').focus();
-    // Keep unsynced and example entries in the browser.
-    if (!cloud.enabled || demo || cloud.busy || JSON.stringify(data) !== syncedSnapshot ||
-        /\b(next|estimate|prediction|phase|when)\b.*\b(period|cycle)\b|\b(period|cycle)\b.*\b(next|estimate|prediction|phase)\b/i.test(text)) return;
-    try {
-      const response = await fetch('/api/journal-search', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: text, revision: cloud.revision }),
-      });
-      if (response.status === 409) {
-        syncPreference(false);
-        notify('Cloud journal changed. Open Privacy to review it.');
-        return;
-      }
-      if (!response.ok) return;
-      const result = await response.json();
-      if (!result.answer || !cloud.enabled || JSON.stringify(data) !== syncedSnapshot) return;
-      reply.text = result.answer.text; reply.sources = result.answer.sources;
-      const element = document.querySelector('[data-message-id="' + reply.id + '"]');
-      if (element) {
-        element.querySelector('p').textContent = reply.text;
-        element.querySelector('small')?.remove();
-        if (reply.sources.length) {
-          const source = document.createElement('small');
-          source.textContent = 'Sources · ' + reply.sources.join(', ');
-          element.append(source);
-        }
-      }
-    } catch (_) { /* The local answer remains available offline. */ }
   }
   function cloudPanel() {
-    if (!hosted) return `<section class="panel"><h2>Cloud journal</h2>
-      <p>Sign in on the hosted NariAid app to save a journal across devices. Export a backup here, then import it in the hosted journal.</p>
+    if (!googleCloud.configured()) return `<section class="panel"><h2>Google sign-in</h2>
+      <p>Google sign-in is not configured for this deployment. Your local journal and backup tools still work.</p></section>`;
+    if (!googleCloud.signedIn()) return `<section class="panel"><h2>Google sign-in</h2>
+      <p>Sign in optionally to connect Google Drive. You can use the journal without an account.</p>
       <button class="btn outline" data-action="signin">Sign in with Google</button></section>`;
-    if (cloud.status === 'checking') return '<section class="panel"><h2>Cloud journal</h2><p>Checking sign-in…</p></section>';
-    if (cloud.status !== 'signedin') return `<section class="panel"><h2>Cloud journal</h2>
-      <p>${cloud.status === 'unavailable' ? 'Cloud storage is unavailable right now. Your local journal remains available.' : 'Sign in to save this journal to your account.'}</p>
-      <button class="btn outline" data-action="signin">Sign in with Google</button></section>`;
-    return `<section class="panel"><h2>Cloud journal</h2>
-      <p>${cloud.enabled ? 'Cloud sync is on. Changes are saved to this browser and your account.' : 'Choose Save to cloud or Load cloud journal to enable sync on this browser.'}</p>
-      <div class="actions"><button class="btn" data-action="cloud-save" ${cloud.busy || demo ? 'disabled' : ''}>Save to cloud</button>
-      <button class="btn outline" data-action="cloud-load" ${cloud.busy || !cloud.revision || demo ? 'disabled' : ''}>Load cloud journal</button>
-      <a class="btn outline" href="/">Full dashboard</a>
-      <a class="btn outline" data-action="signout" href="/api/auth/signout?callbackUrl=%2Flocal%2Findex.html">Sign out</a></div></section>`;
+    return `<section class="panel"><h2>Google Drive sync</h2>
+      <p>${cloud.enabled ? 'Sync is on for this session. Changes are saved to your browser and your Google Drive app data.' : googleCloud.hasDrive() ? 'Save this journal to Drive or load a saved journal to turn on sync for this session.' : 'You are signed in. Connect Drive separately if you want to save progress across devices.'}</p>
+      <div class="actions">
+      ${!googleCloud.hasDrive() ? '<button class="btn" data-action="drive-connect">Connect Google Drive</button>' : `
+        <button class="btn" data-action="cloud-save" ${cloud.busy || demo ? 'disabled' : ''}>Save to Drive</button>
+        <button class="btn outline" data-action="cloud-load" ${cloud.busy || demo ? 'disabled' : ''}>Load from Drive</button>
+        <button class="btn outline" data-action="cloud-delete" ${cloud.busy ? 'disabled' : ''}>Delete Drive copy</button>`}
+      ${cloud.enabled ? '<button class="btn outline" data-action="sync-pause">Pause sync</button>' : ''}
+      <button class="btn outline" data-action="signout" ${cloud.busy ? 'disabled' : ''}>Sign out</button></div></section>`;
   }
   function privacy() {
     return heading('Privacy & data', 'You control your journal and where its data lives.') +
       `<div class="stack"><section class="panel"><h2>Stored on this device</h2>
-      <p>Personal entries are saved in this browser’s local storage. Cloud sync is optional on the hosted app. Anyone with access to this browser profile may be able to view local entries. Clearing site data can remove them.</p>
+      <p>Personal entries are saved in this browser’s database, with local storage as a fallback. Google Drive sync is optional. Anyone with access to this browser profile may be able to view local entries. Clearing site data can remove them.</p>
       <div class="actions"><button class="btn outline" data-action="export">Export backup</button>
       <button class="btn outline" data-action="import">Import backup</button>
       ${demo ? '<button class="btn" data-action="return-private">Return to my journal</button>' : '<button class="btn outline" data-action="erase">Erase local data</button><button class="btn outline" data-action="example">Explore example</button>'}</div></section>
       ${cloudPanel()}
-      <section class="panel"><h2>About this workspace</h2><p>${demo ? 'You are exploring fictional example data. Your local journal is kept separately.' : 'Browser journal sync is separate from the full dashboard’s health logs.'}</p>
+      <section class="panel"><h2>Gemini API key</h2><p>Optional. The key stays in memory until you reload. General guides send only a fixed public topic and reference note to Google. API usage may incur charges if billing is enabled.</p>
+      <div class="actions"><button class="btn outline" data-action="gemini-key">${window.NariAidGemini.configured() ? 'Change key' : 'Add key'}</button>
+      ${window.NariAidGemini.configured() ? '<button class="btn outline" data-action="gemini-clear">Remove key</button>' : ''}</div></section>
+      <section class="panel"><h2>About this workspace</h2><p>${demo ? 'You are exploring fictional example data. Your local journal is kept separately.' : 'Your journal stays in this browser unless you choose to sync it to Google Drive.'}</p>
+      <p><a href="./privacy.html">Read the privacy policy</a></p>
       <p class="footnote">NariAid does not diagnose or treat conditions. For urgent symptoms, contact local emergency care.</p></section></div>`;
   }
-  function syncPreference(enabled) {
-    cloud.enabled = enabled;
-    if (!enabled) syncedSnapshot = '';
-    try {
-      if (enabled) localStorage.setItem(syncKey, JSON.stringify({ userId: cloud.userId, revision: cloud.revision }));
-      else localStorage.removeItem(syncKey);
-    } catch (_) {}
-  }
-  async function initializeCloud() {
-    if (!hosted) return;
-    try {
-      const session = await fetch('/api/auth/session', { cache: 'no-store' }).then(response => response.json());
-      if (!session?.user?.id) { cloud.status = 'signedout'; syncPreference(false); return; }
-      const response = await fetch('/api/browser-journal', { cache: 'no-store' });
-      if (!response.ok) throw Error();
-      const saved = await response.json();
-      cloud = { status: 'signedin', userId: session.user.id, revision: saved.revision, enabled: false, busy: false };
-      let preference;
-      try { preference = JSON.parse(localStorage.getItem(syncKey) || 'null'); } catch (_) {}
-      if (preference?.userId === cloud.userId && preference.revision === cloud.revision &&
-          saved.payload && JSON.stringify(cleanData(saved.payload)) === JSON.stringify(data)) {
-        syncedSnapshot = JSON.stringify(data); syncPreference(true);
-      }
-      else {
-        syncPreference(false);
-        if (preference?.userId === cloud.userId) notify('Cloud journal changed. Open Privacy to review it.');
-      }
-    } catch (_) { cloud.status = 'unavailable'; cloud.enabled = false; }
-    finally { if (page === 'privacy') render(); else if (hosted) renderWorkspace(); }
+  function pauseSync() {
+    cloud.enabled = false;
+    cloud.file = null;
+    syncedSnapshot = '';
+    syncEpoch++;
+    clearTimeout(syncTimer);
   }
   function queueCloudSave() {
     if (!cloud.enabled || demo) return;
@@ -359,56 +316,65 @@
     syncTimer = setTimeout(() => saveCloud(false), 800);
   }
   async function saveCloud(manual) {
-    if (cloud.status !== 'signedin' || cloud.busy || demo || (!manual && !cloud.enabled)) return;
-    if (manual && cloud.revision && !confirm('Replace the saved cloud journal with this browser journal and enable sync?')) return;
+    if (!googleCloud.hasDrive() || cloud.busy || demo || (!manual && !cloud.enabled)) return;
     cloud.busy = true;
+    const epoch = syncEpoch;
     const snapshot = JSON.stringify(data);
     try {
-      const response = await fetch('/api/browser-journal', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ revision: cloud.revision, payload: JSON.parse(snapshot) }),
-      });
-      if (response.status === 409) {
-        syncPreference(false);
-        const current = await fetch('/api/browser-journal', { cache: 'no-store' });
-        if (current.ok) cloud.revision = (await current.json()).revision;
-        notify('Cloud journal changed. Review it before saving again.');
-        return;
+      const current = await googleCloud.findJournal();
+      if (epoch !== syncEpoch) return;
+      const matches = current && cloud.file && typeof current.version === 'string' &&
+        current.id === cloud.file.id && current.version === cloud.file.version;
+      if (!manual && !matches) {
+        pauseSync(); notify('Drive journal changed. Review it in Privacy before saving.'); return;
       }
-      if (!response.ok) throw Error();
-      cloud.revision = (await response.json()).revision;
-      syncedSnapshot = snapshot;
-      syncPreference(true);
-      if (manual) notify('Journal saved to your account. Sync is on.');
-    } catch (_) { notify('Cloud save failed. Your local journal is still saved.'); }
-    finally {
+      if (manual && current && !matches && !confirm('Replace the saved Drive journal with this browser journal and enable sync?')) return;
+      const saved = await googleCloud.writeJournal(JSON.parse(snapshot), current);
+      if (epoch !== syncEpoch) return;
+      cloud.file = saved; cloud.enabled = true; syncedSnapshot = snapshot;
+      if (manual) notify('Journal saved to Drive. Sync is on.');
+    } catch (error) {
+      if (!manual) pauseSync();
+      notify(error.message || 'Drive save failed. Your local journal is still saved.');
+    } finally {
       cloud.busy = false;
-      if (cloud.enabled && JSON.stringify(data) !== snapshot) queueCloudSave();
+      if (cloud.enabled && JSON.stringify(data) !== syncedSnapshot) queueCloudSave();
       if (page === 'privacy') render();
     }
   }
   async function loadCloud() {
-    if (cloud.status !== 'signedin' || cloud.busy || demo) return;
-    if (!confirm('Replace this browser journal with the saved cloud journal and enable sync?')) return;
+    if (!googleCloud.hasDrive() || cloud.busy || demo) return;
     cloud.busy = true;
+    const epoch = syncEpoch;
     try {
-      const response = await fetch('/api/browser-journal', { cache: 'no-store' });
-      if (!response.ok) throw Error();
-      const saved = await response.json();
-      if (!saved.payload) throw Error();
-      const incoming = cleanData(saved.payload);
-      localStorage.setItem(storageKey, JSON.stringify(incoming));
+      const file = await googleCloud.findJournal();
+      if (!file) { notify('No saved journal was found in Drive.'); return; }
+      const incoming = cleanData(await googleCloud.readJournal(file.id));
+      if (epoch !== syncEpoch || !confirm('Replace this browser journal with the saved Drive journal and enable sync?')) return;
+      await window.NariAidStore.write(incoming);
       data = incoming; privateData = incoming; assistantMessages = [];
       syncedSnapshot = JSON.stringify(data);
-      cloud.revision = saved.revision; syncPreference(true);
-      notify('Cloud journal loaded. Sync is on.');
-    } catch (_) { notify('Could not load the cloud journal.'); }
+      cloud.file = file; cloud.enabled = true;
+      notify('Drive journal loaded. Sync is on.');
+    } catch (error) { notify(error.message || 'Could not load the Drive journal.'); }
+    finally { cloud.busy = false; if (page === 'privacy') render(); }
+  }
+  async function deleteCloud() {
+    if (!googleCloud.hasDrive() || cloud.busy) return;
+    if (!confirm('Permanently delete the NariAid journal from Google Drive? Your local journal will stay.')) return;
+    pauseSync(); cloud.busy = true;
+    try {
+      const file = await googleCloud.findJournal();
+      if (!file) { notify('No saved journal was found in Drive.'); return; }
+      await googleCloud.deleteJournal(file.id);
+      notify('Drive copy deleted. Local journal kept.');
+    } catch (error) { notify(error.message || 'Could not delete the Drive copy.'); }
     finally { cloud.busy = false; if (page === 'privacy') render(); }
   }
   function renderWorkspace() {
     $('#workspace').innerHTML = demo
       ? `<strong>${icon('book')} Example workspace</strong><span class="mobile-label">Example</span><p>Fictional data for exploring.</p><button class="btn outline small" data-action="return-private">Return to journal</button>`
-      : `<strong>${icon('shield')} ${cloud.enabled ? 'Synced journal' : 'Local journal'}</strong><span class="mobile-label">Local</span><p>${cloud.enabled ? 'Cloud sync enabled.' : 'Saved in this browser.'}</p>${cloud.status === 'signedin' ? '<button class="text-link" data-action="go-privacy">Cloud settings</button>' : '<button class="text-link" data-action="signin">Sign in with Google</button>'}`;
+      : `<strong>${icon('shield')} ${cloud.enabled ? 'Synced journal' : 'Local journal'}</strong><span class="mobile-label">Local</span><p>${cloud.enabled ? 'Drive sync enabled.' : 'Saved in this browser.'}</p>${googleCloud.signedIn() ? '<button class="text-link" data-action="go-privacy">Cloud settings</button>' : googleCloud.configured() ? '<button class="text-link" data-action="signin">Sign in with Google</button>' : '<button class="text-link" data-action="go-privacy">Privacy settings</button>'}`;
   }
   function render() {
     const current = data.entries.find(e => e.date === today);
@@ -450,25 +416,29 @@
     if (!demo) return;
     assistantMessages = []; data = privateData || emptyData(); demo = false;
     selectedMood = data.entries.find(e => e.date === today)?.mood || 0;
+    if (cloud.enabled && JSON.stringify(data) !== syncedSnapshot) queueCloudSave();
     go('overview'); render(); notify('Returned to your local journal.');
   }
   function signInDialog() {
-    const configured = $('meta[name="nariaid-signin"]')?.content;
-    let url;
-    try {
-      url = new URL(configured, location.href);
-      if (!configured || (url.origin !== location.origin && url.protocol !== 'https:')) throw Error();
-    } catch {
-      dialog('Google sign-in', '<p>Cloud sign-in is unavailable on this deployment. Your local journal remains available.</p>');
+    if (!googleCloud.configured()) {
+      dialog('Google sign-in', '<p>Google sign-in has not been configured for this deployment. Your local journal remains available.</p>');
       return;
     }
-    // The hosted home page also works on older deployments that lack the journal route.
-    url.searchParams.set('callbackUrl', new URL(hosted ? '/local/index.html' : '/', url.origin).href);
-    dialog('Google sign-in', `<p>Sign in to save your journal to your account. ${hosted ? 'Your local journal stays here after sign-in.' : 'Export a backup first, then import it in the hosted journal to transfer your entries.'}</p>
-      ${!hosted ? '<button class="btn outline full" data-action="export">Download backup</button>' : ''}
-      <a class="btn full" href="${esc(url.href)}">Continue to sign-in</a>`);
+    dialog('Google sign-in', '<p>Sign in with Google if you want to connect Drive later. Your journal stays in this browser until you choose to sync.</p><button class="btn full" data-action="google-login">Continue with Google</button>');
   }
-  document.addEventListener('click', (event) => {
+  function googleAction(operation, success) {
+    // Start the popup directly from the user's click.
+    operation().then(() => {
+      if (modal.open) modal.close();
+      notify(success); render();
+    }).catch(error => notify(error.message || 'Google sign-in failed.'));
+  }
+  window.addEventListener('nariaid-google-change', () => {
+    if (!googleCloud.signedIn()) pauseSync();
+    renderWorkspace();
+    if (page === 'privacy') render();
+  });
+  document.addEventListener('click', async (event) => {
     const el = event.target.closest('[data-action]');
     if (!el) return;
     const action = el.dataset.action;
@@ -486,7 +456,7 @@
       const entry = { date: today, mood: selectedMood, energy: existing?.energy ?? null, sleep: existing?.sleep ?? null,
         symptoms: existing?.symptoms || '', notes: $('#quick-notes').value.trim(), period: existing?.period || false };
       data.entries = [...data.entries.filter(e => e.date !== today), entry];
-      const ok = save(); render(); if (ok) notify(demo ? 'Example check-in saved.' : 'Check-in saved.');
+      const ok = await save(); render(); if (ok) notify(demo ? 'Example check-in saved.' : 'Check-in saved.');
     }
     if (action === 'cycle') cycleDialog();
     if (action === 'new-entry') entryDialog();
@@ -496,7 +466,7 @@
     }
     if (action === 'delete-entry' && confirm('Delete this check-in?')) {
       data.entries = data.entries.filter(e => e.date !== el.dataset.date);
-      const ok = save(); modal.close(); render(); if (ok) notify('Check-in deleted.');
+      const ok = await save(); modal.close(); render(); if (ok) notify('Check-in deleted.');
     }
     if (action === 'example' && !demo) {
       assistantMessages = []; privateData = data; data = exampleData(); demo = true; selectedMood = 5;
@@ -504,13 +474,19 @@
     }
     if (action === 'return-private') returnPrivate();
     if (action === 'signin') signInDialog();
+    if (action === 'gemini-key') dialog('Gemini API key', '<p>Use your own Google AI Studio key. It stays in this tab until you reload. Only fixed public topics are sent to Gemini. Check your Google billing settings first.</p><form id="key-form"><label class="field">API key<input type="password" name="key" autocomplete="off" required maxlength="200"></label><button class="btn full" type="submit">Use key for this session</button></form>');
+    if (action === 'gemini-clear') { window.NariAidGemini.setKey(''); render(); notify('Gemini key removed.'); }
     if (action === 'cloud-save') saveCloud(true);
     if (action === 'cloud-load') loadCloud();
-    if (action === 'signout') { clearTimeout(syncTimer); syncPreference(false); }
+    if (action === 'cloud-delete') deleteCloud();
+    if (action === 'google-login') googleAction(() => googleCloud.signIn(), 'Signed in. Drive sync is optional.');
+    if (action === 'drive-connect') googleAction(() => googleCloud.authorizeDrive(), 'Drive connected. Choose Save or Load to sync.');
+    if (action === 'sync-pause') { pauseSync(); render(); notify('Drive sync paused.'); }
+    if (action === 'signout') { pauseSync(); googleCloud.signOut(); render(); notify('Signed out. Local journal remains on this device.'); }
     if (action === 'erase') dialog('Erase local data', '<p>This permanently removes your private journal from this browser. Export a backup first if you want to keep it.</p><button class="btn full" data-action="confirm-erase">Erase my local data</button>');
     if (action === 'confirm-erase') {
-      try { localStorage.removeItem(storageKey); } catch (_) { notify('Could not remove browser storage.'); return; }
-      clearTimeout(syncTimer); syncPreference(false); assistantMessages = []; privateData = null; demo = false; data = emptyData(); selectedMood = 0; modal.close(); render(); notify('Local data erased.');
+      try { pauseSync(); await window.NariAidStore.clear(); } catch (_) { notify('Could not remove browser storage.'); return; }
+      pauseSync(); assistantMessages = []; privateData = null; demo = false; data = emptyData(); selectedMood = 0; modal.close(); render(); notify('Local data erased.');
     }
     if (action === 'export') {
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}));
@@ -521,13 +497,30 @@
   });
   document.addEventListener('submit', async (event) => {
     const form = event.target;
-    if (!['cycle-form','entry-form','import-form','ask-form'].includes(form.id)) return;
+    if (!['cycle-form','entry-form','import-form','ask-form','key-form','guide-form'].includes(form.id)) return;
     event.preventDefault();
     const f = new FormData(form);
     if (form.id === 'ask-form') { askQuestion(f.get('question')); return; }
+    if (form.id === 'key-form') {
+      try { window.NariAidGemini.setKey(f.get('key')); modal.close(); render(); notify('Gemini key added for this session.'); }
+      catch (error) { notify(error.message); }
+      return;
+    }
+    if (form.id === 'guide-form') {
+      if (guideBusy) return;
+      guideBusy = true; if (page === 'ask') render();
+      try {
+        const result = await window.NariAidGemini.guide(f.get('topic'));
+        if (page === 'ask') {
+          assistantMessages.push({ role: 'assistant', id: ++messageSequence, text: result.label + ' guide: ' + result.text + '\nGeneral information only.', url: result.url });
+        }
+      } catch (error) { notify(error.message || 'Could not get the guide.'); }
+      finally { guideBusy = false; if (page === 'ask') render(); }
+      return;
+    }
     if (form.id === 'cycle-form') {
       data.cycle = { start: String(f.get('start')), length: Number(f.get('length')) };
-      const ok = save(); modal.close(); render(); if (ok) notify('Cycle settings saved.');
+      const ok = await save(); modal.close(); render(); if (ok) notify('Cycle settings saved.');
     }
     if (form.id === 'entry-form') {
       const date = String(f.get('date')), original = String(f.get('original'));
@@ -535,7 +528,7 @@
       data.entries = data.entries.filter(e => e.date !== date && e.date !== original);
       data.entries.push({date, mood:Number(f.get('mood')), energy:f.get('energy') === '' ? null : Number(f.get('energy')), sleep:f.get('sleep') === '' ? null : Number(f.get('sleep')),
         symptoms:String(f.get('symptoms')).trim(), notes:String(f.get('notes')).trim(), period:f.has('period')});
-      const ok = save(); modal.close(); render(); if (ok) notify('Check-in saved.');
+      const ok = await save(); modal.close(); render(); if (ok) notify('Check-in saved.');
     }
     if (form.id === 'import-form') {
       try {
@@ -543,15 +536,21 @@
         if (!file || file.size > 5000000) throw Error('Choose a backup smaller than 5 MB.');
         const imported = cleanData(JSON.parse(await file.text()));
         if (!confirm('Replace the current private workspace with this backup?')) return;
-        assistantMessages = []; data = imported; demo = false; const ok = save(); modal.close(); render(); if (ok) notify('Backup imported.');
+        assistantMessages = []; data = imported; demo = false; const ok = await save(); modal.close(); render(); if (ok) notify('Backup imported.');
       } catch (err) { $('#import-error').textContent = err.message || 'Could not read backup.'; }
     }
   });
   document.addEventListener('change', (event) => {
     if (event.target.id === 'range') { chartDays = Number(event.target.value); render(); }
   });
-  const existingToday = data.entries.find(e => e.date === today);
-  if (existingToday) selectedMood = existingToday.mood;
-  render();
-  initializeCloud();
+  async function start() {
+    try {
+      const saved = await window.NariAidStore.read();
+      if (saved) { privateData = cleanData(saved); data = privateData; }
+    } catch (_) { notify('The saved journal could not be read. Export or check browser storage.'); }
+    const existingToday = data.entries.find(e => e.date === today);
+    if (existingToday) selectedMood = existingToday.mood;
+    render();
+  }
+  start();
 })();

@@ -79,7 +79,7 @@ describe('Ask Nari consent flow', () => {
     render(<AIChat />)
     expect(await screen.findByText('Your recent sleep entry was lower than usual.')).toBeTruthy()
     expect(screen.getByText('Health log, Aug 18')).toBeTruthy()
-    expect(screen.getByText('Private fallback')).toBeTruthy()
+    expect(screen.getByText('Private retrieval')).toBeTruthy()
   })
 
   it('keeps a failed message and retries it successfully', async () => {

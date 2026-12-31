@@ -1,30 +1,17 @@
 [**Open NariAid**](https://stiwarilbj.github.io/NariAid/)
 
-# NariAid
+NariAid is a private cycle and wellness journal. Track check-ins, view patterns, and ask about your entries. It works without an account.
 
-Track your cycle, mood and wellness in a private journal. Ask Nari helps you explore patterns in your entries.
+## Google sign-in
 
-The website works without an account. The full app adds Google sign-in and optional cloud sync.
+Sign-in and Drive sync are optional. Create a **Web application** OAuth client in [Google Cloud](https://console.cloud.google.com/auth/clients), add `https://stiwarilbj.github.io` as an authorized JavaScript origin, and enable the Google Drive API. Configure the consent screen for your audience.
 
-## Run locally
+Set the GitHub repository variable `GOOGLE_OAUTH_CLIENT_ID` to the client ID, then run the **Publish NariAid to GitHub Pages** workflow. No client secret is needed.
 
-```bash
-npm install
-cp .env.example .env
-```
+## Privacy and local use
 
-Add your PostgreSQL connection to `DATABASE_URL`. The database needs pgvector. For a new database, run
+Entries live in the browser database. You can export a backup or opt in to Google Drive app-data sync in Privacy. Sync lasts for the sign-in session. Ask Nari searches entries locally.
 
-```bash
-npm run db:setup
-npm run db:check
-npm run dev
-```
+For optional general guides, add your own Gemini key in Privacy. Only a fixed public topic and reference note go to Gemini. Keys stay in memory. Check your [API pricing](https://ai.google.dev/gemini-api/docs/pricing) before use.
 
-Open [localhost:3000](http://localhost:3000).
-
-## Optional setup
-
-For Google sign-in, fill in the `NEXTAUTH` and `GOOGLE_CLIENT` settings in `.env`. Set your Google OAuth callback to `/api/auth/callback/google` on your app’s origin.
-
-Ask Nari works without an API key. For optional Gemini education, see the server settings in `.env.example` and check [Google’s terms](https://ai.google.dev/gemini-api/terms) before enabling it.
+To preview the site locally, run `python3 -m http.server 8000 --directory site` and open [localhost:8000](http://localhost:8000).

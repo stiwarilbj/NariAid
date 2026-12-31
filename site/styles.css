@@ -165,3 +165,5 @@ dialog::backdrop { background: #30232c80; }
 .chat-message p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
 .chat-message small { display: block; color: var(--muted); margin-top: 7px; }
 .chat-suggestions { margin: 15px 0; }
+
+.chat-panel + .panel { margin-top: 18px; max-width: 850px; }
