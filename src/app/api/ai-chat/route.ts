@@ -13,15 +13,11 @@ import { generalTopicFor, localGeneralGuidance } from '@/lib/general-ai'
 import { requestedDateRange } from '@/lib/retrieval-local'
 import { generateLocalRag } from '@/lib/rag-generation'
 import { AI_CONSENT_VERSION } from '@/lib/ai-consent'
+import { configuredGeminiKey } from '@/lib/gemini-config'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const CHAT_RATE_LIMIT_PER_MINUTE = 8
-
-function configuredGeminiKey() {
-  const value = String(process.env.GEMINI_API_KEY ?? '').trim()
-  return process.env.GEMINI_FREE_TIER_ELIGIBLE_DEPLOYMENT === 'true' && value && value !== 'your_actual_api_key_here' ? value : ''
-}
 
 function serializeMessage(message: {
   id: string

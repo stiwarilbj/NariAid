@@ -12,6 +12,7 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
+    "db:check": "tsx scripts/check-database.ts",
     "db:extensions": "prisma db execute --file prisma/sql/extensions.sql --schema prisma/schema.prisma",
     "db:rag": "prisma db execute --file prisma/migrations/20260824000000_health_rag/migration.sql --schema prisma/schema.prisma",
     "db:setup": "prisma migrate deploy",

@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { isUnauthorized, requireUserId } from '@/lib/auth'
 import { aiPreferenceSchema, readJson, validationError } from '@/lib/api-validation'
 import { AI_CONSENT_VERSION } from '@/lib/ai-consent'
+import { configuredGeminiKey } from '@/lib/gemini-config'
 
 export const maxDuration = 60
 
@@ -20,6 +21,7 @@ function payload(preference: {
     decisionAt: preference.decisionAt?.toISOString() ?? null,
     consentRequired: preference.consentVersion !== AI_CONSENT_VERSION,
     currentConsentVersion: AI_CONSENT_VERSION,
+    cloudAvailable: Boolean(configuredGeminiKey()),
   }
 }
 
@@ -35,6 +37,7 @@ export async function GET() {
         decisionAt: null,
         consentRequired: true,
         currentConsentVersion: AI_CONSENT_VERSION,
+        cloudAvailable: Boolean(configuredGeminiKey()),
       })
     }
     return NextResponse.json(payload(preference))

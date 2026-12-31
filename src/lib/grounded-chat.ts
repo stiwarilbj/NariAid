@@ -14,6 +14,8 @@ const fields: Array<[RegExp, string]> = [
   [/\b(meditation|meditate)\b/i, 'Meditation'],
   [/\b(gratitude)\b/i, 'Gratitude'],
   [/\b(journal|journaling)\b/i, 'Journal'],
+  [/\b(notes?|noted)\b/i, 'Notes'],
+  [/\b(period|bleeding|flow)\b/i, 'Period'],
 ]
 
 export function urgentGuidance(message: string): string | null {
@@ -26,6 +28,8 @@ export function urgentGuidance(message: string): string | null {
 export function groundedResponse(message: string, chunks: RetrievedKnowledge[]): { text: string; used: RetrievedKnowledge[] } | null {
   if (!/\b(my|me|i|mine|last|today|yesterday|compare|summarize|summary)\b/i.test(message) && !requestedDateRange(message)) return null
   const selected = fields.filter(([pattern]) => pattern.test(message)).map(([, field]) => field)
+  const browserJournal = chunks.some(chunk => chunk.sourceType === 'browser-journal')
+  if (browserJournal && selected.includes('Pain') && !selected.includes('Symptoms')) selected.push('Symptoms')
   const generic = /\b(logs?|records?|entries|check.ins?|trends?|patterns?|summary|summarize|compare)\b/i.test(message) || Boolean(requestedDateRange(message))
   const special: Array<[RegExp, string]> = [
     [/\b(reminders?|schedule)\b/i, 'reminder'],
@@ -52,7 +56,7 @@ export function groundedResponse(message: string, chunks: RetrievedKnowledge[]):
   }
   if (!selected.length && !generic) return null
   const candidates = chunks
-    .filter(chunk => ['health-log', 'wellness'].includes(chunk.sourceType))
+    .filter(chunk => ['health-log', 'wellness', 'browser-journal'].includes(chunk.sourceType))
     .sort((a, b) => (b.sourceDate?.getTime() ?? 0) - (a.sourceDate?.getTime() ?? 0))
   const chosen: Array<{ chunk: RetrievedKnowledge; line: string; value?: number }> = []
   for (const chunk of candidates) {
@@ -74,7 +78,9 @@ export function groundedResponse(message: string, chunks: RetrievedKnowledge[]):
   let trend = ''
   if (/\b(trends?|patterns?|compare|average|change)\b/i.test(message) && values.length > 1) {
     const average = (items: number[]) => (items.reduce((a, b) => a + b, 0) / items.length).toFixed(1)
-    trend = `\nAcross these ${values.length} entries, the average was ${average(values)}.`
+    const unit = browserJournal && selected[0] === 'Sleep' ? ' hours'
+      : browserJournal && ['Mood', 'Energy'].includes(selected[0]) ? ' out of 5' : ''
+    trend = `\nAcross these ${values.length} entries, the average was ${average(values)}${unit}.`
     if (/\b(trends?|patterns?|compare|change)\b/i.test(message) && values.length >= 4) {
       const half = Math.floor(values.length / 2)
       trend += ` The newer ${half} averaged ${average(values.slice(0, half))} and the older ${half} averaged ${average(values.slice(-half))}.`

@@ -86,10 +86,12 @@
   let chartDays = 7;
   let noticeTimer;
   let assistantMessages = [];
+  let messageSequence = 0;
   const hosted = location.pathname === '/local/index.html';
   const syncKey = 'nariaid-cloud-sync-v1';
   let cloud = { status: hosted ? 'checking' : 'local', userId: '', revision: 0, enabled: false, busy: false };
   let syncTimer;
+  let syncedSnapshot = '';
   function notify(message) {
     const el = $('#notice'); el.textContent = message; el.classList.add('visible');
     clearTimeout(noticeTimer); noticeTimer = setTimeout(() => el.classList.remove('visible'), 3500);
@@ -250,21 +252,50 @@
       </div></section></div>`;
   }
   function askNari() {
-    const messages = assistantMessages.map(message => `<div class="chat-message ${message.role}"><strong>${message.role === 'user' ? 'You' : 'Ask Nari'}</strong><p>${esc(message.text)}</p>${message.sources?.length ? `<small>Sources · ${esc(message.sources.join(', '))}</small>` : ''}</div>`).join('');
+    const messages = assistantMessages.map(message => `<div class="chat-message ${message.role}" data-message-id="${message.id || ''}"><strong>${message.role === 'user' ? 'You' : 'Ask Nari'}</strong><p>${esc(message.text)}</p>${message.sources?.length ? `<small>Sources · ${esc(message.sources.join(', '))}</small>` : ''}</div>`).join('');
     return heading('Ask Nari', 'Ask about patterns in your journal. Answers use your current local entries.') +
       `<section class="panel chat-panel"><div class="panel-head"><h2>Journal assistant</h2><button class="btn outline small" data-action="clear-chat" ${assistantMessages.length ? '' : 'disabled'}>Clear chat</button></div>
-      <p class="chart-caption">Private to this browser. Chat is cleared when you leave or reload this page. Guidance is informational.</p>
+      <p class="chart-caption">${cloud.enabled ? 'Synced journal searches use the NariAid server.' : 'Search runs in this browser.'} Chat is cleared when you leave or reload this page. Guidance is informational.</p>
       <div class="chat-messages" role="log" aria-live="polite">${messages || '<p>Try “What was my average sleep in the last 7 days?”</p>'}</div>
       <div class="actions chat-suggestions">${['Summarize my recent check-ins', 'What is my average mood?', 'When is my next period?'].map(question => `<button class="btn outline small" data-action="ask-suggestion" data-question="${esc(question)}">${esc(question)}</button>`).join('')}</div>
       <form id="ask-form"><label class="field">Your question<input name="question" maxlength="1000" required placeholder="Ask about your journal"></label><button class="btn" type="submit">Send</button></form></section>`;
   }
-  function askQuestion(question) {
+  async function askQuestion(question) {
     const text = String(question || '').trim().slice(0, 1000);
     if (!text) return;
     const answer = window.NariAidLocalAssistant.answer(text, data, cycleInfo());
-    assistantMessages.push({ role: 'user', text }, { role: 'assistant', ...answer });
+    const reply = { role: 'assistant', id: ++messageSequence, ...answer };
+    assistantMessages.push({ role: 'user', text }, reply);
     render();
     $('#ask-form input').focus();
+    // Keep unsynced and example entries in the browser.
+    if (!cloud.enabled || demo || cloud.busy || JSON.stringify(data) !== syncedSnapshot ||
+        /\b(next|estimate|prediction|phase|when)\b.*\b(period|cycle)\b|\b(period|cycle)\b.*\b(next|estimate|prediction|phase)\b/i.test(text)) return;
+    try {
+      const response = await fetch('/api/journal-search', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: text, revision: cloud.revision }),
+      });
+      if (response.status === 409) {
+        syncPreference(false);
+        notify('Cloud journal changed. Open Privacy to review it.');
+        return;
+      }
+      if (!response.ok) return;
+      const result = await response.json();
+      if (!result.answer || !cloud.enabled || JSON.stringify(data) !== syncedSnapshot) return;
+      reply.text = result.answer.text; reply.sources = result.answer.sources;
+      const element = document.querySelector('[data-message-id="' + reply.id + '"]');
+      if (element) {
+        element.querySelector('p').textContent = reply.text;
+        element.querySelector('small')?.remove();
+        if (reply.sources.length) {
+          const source = document.createElement('small');
+          source.textContent = 'Sources · ' + reply.sources.join(', ');
+          element.append(source);
+        }
+      }
+    } catch (_) { /* The local answer remains available offline. */ }
   }
   function cloudPanel() {
     if (!hosted) return `<section class="panel"><h2>Cloud journal</h2>
@@ -294,6 +325,7 @@
   }
   function syncPreference(enabled) {
     cloud.enabled = enabled;
+    if (!enabled) syncedSnapshot = '';
     try {
       if (enabled) localStorage.setItem(syncKey, JSON.stringify({ userId: cloud.userId, revision: cloud.revision }));
       else localStorage.removeItem(syncKey);
@@ -310,7 +342,10 @@
       cloud = { status: 'signedin', userId: session.user.id, revision: saved.revision, enabled: false, busy: false };
       let preference;
       try { preference = JSON.parse(localStorage.getItem(syncKey) || 'null'); } catch (_) {}
-      if (preference?.userId === cloud.userId && preference.revision === cloud.revision) syncPreference(true);
+      if (preference?.userId === cloud.userId && preference.revision === cloud.revision &&
+          saved.payload && JSON.stringify(cleanData(saved.payload)) === JSON.stringify(data)) {
+        syncedSnapshot = JSON.stringify(data); syncPreference(true);
+      }
       else {
         syncPreference(false);
         if (preference?.userId === cloud.userId) notify('Cloud journal changed. Open Privacy to review it.');
@@ -342,6 +377,7 @@
       }
       if (!response.ok) throw Error();
       cloud.revision = (await response.json()).revision;
+      syncedSnapshot = snapshot;
       syncPreference(true);
       if (manual) notify('Journal saved to your account. Sync is on.');
     } catch (_) { notify('Cloud save failed. Your local journal is still saved.'); }
@@ -363,6 +399,7 @@
       const incoming = cleanData(saved.payload);
       localStorage.setItem(storageKey, JSON.stringify(incoming));
       data = incoming; privateData = incoming; assistantMessages = [];
+      syncedSnapshot = JSON.stringify(data);
       cloud.revision = saved.revision; syncPreference(true);
       notify('Cloud journal loaded. Sync is on.');
     } catch (_) { notify('Could not load the cloud journal.'); }

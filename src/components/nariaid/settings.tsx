@@ -246,6 +246,7 @@ export default function Settings() {
   const [clearing, setClearing] = useState(false)
   const [clearSuccess, setClearSuccess] = useState(false)
   const [cloudAiEnabled, setCloudAiEnabled] = useState(false)
+  const [cloudAvailable, setCloudAvailable] = useState(false)
   const [aiPreferenceLoading, setAiPreferenceLoading] = useState(true)
   const [consentVersion, setConsentVersion] = useState('')
 
@@ -255,6 +256,7 @@ export default function Settings() {
         if (!response.ok) return
         const data = await response.json()
         setCloudAiEnabled(Boolean(data.cloudAiEnabled))
+        setCloudAvailable(Boolean(data.cloudAvailable))
         setConsentVersion(data.currentConsentVersion || data.consentVersion || '')
       })
       .finally(() => setAiPreferenceLoading(false))
@@ -607,11 +609,16 @@ export default function Settings() {
               </div>
               <Switch
                 checked={cloudAiEnabled}
-                disabled={aiPreferenceLoading || !consentVersion}
+                disabled={aiPreferenceLoading || !consentVersion || (!cloudAvailable && !cloudAiEnabled)}
                 onCheckedChange={handleCloudAiChange}
                 className="data-[state=checked]:bg-[#E8788A] data-[state=unchecked]:bg-[#F9D0DA] shrink-0"
               />
             </div>
+            <p className="mt-3 text-xs leading-relaxed text-[#9B6B7B] dark:text-[#A07888]">
+              Private retrieval works without an API key. {cloudAvailable
+                ? 'Optional Gemini is configured on the server.'
+                : 'For eligible deployments, the administrator can set GEMINI_API_KEY in the server environment. See the README for eligibility and setup.'}
+            </p>
           </div>
         </motion.div>
 
