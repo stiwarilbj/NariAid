@@ -151,36 +151,25 @@ describe('AI chat API', () => {
     const data = await response.json()
     expect(response.status).toBe(200)
     expect(mocks.generate).not.toHaveBeenCalled()
-    expect(mocks.searchKnowledge).toHaveBeenCalledWith('user-a', 'How was my sleep?', { allowEmbedding: false, limit: 8 })
+    expect(mocks.searchKnowledge).toHaveBeenCalledWith('user-a', 'How was my sleep?', { limit: 10000 })
     expect(data.mode).toBe('local-risk-assistant')
     expect(data.sources).toEqual([expect.objectContaining({ label: 'Health log, Aug 18' })])
     expect(JSON.stringify(data.sources)).not.toContain('private-chunk-id')
   })
 
-  it('uses server-loaded history and falls back if all cloud models fail', async () => {
+  it('keeps outdated consent private and uses local retrieval', async () => {
     mocks.preferenceFind.mockResolvedValue({
       cloudAiEnabled: true,
       consentVersion: '2026-08-health-rag-v1',
       consentedAt: now,
       decisionAt: now,
     })
-    mocks.generate.mockResolvedValue({
-      text: null,
-      provider: null,
-      model: null,
-      blocked: false,
-      attempts: [{ provider: 'google-gemma', model: 'gemma-4-26b-a4b-it', status: 'failed', latencyMs: 10, errorCode: 'PROVIDER_ERROR' }],
-    })
     const response = await POST(postRequest({ message: 'Compare my sleep', conversationId: 'conversation-1' }))
     const data = await response.json()
     expect(response.status).toBe(200)
-    expect(mocks.messageFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { userId: 'user-a', conversationId: 'conversation-1' },
-      take: 12,
-    }))
-    expect(mocks.attemptsCreateMany).toHaveBeenCalled()
-    expect(data.model).toBe('local-risk-assistant')
-    expect(data.fallbackReason).toBe('missing-api-key')
+    expect(mocks.generate).not.toHaveBeenCalled()
+    expect(data.model).toBe('local-retrieval')
+    expect(data.fallbackReason).toBe('cloud-disabled')
   })
 
   it('returns a consistent 400 response for malformed JSON', async () => {

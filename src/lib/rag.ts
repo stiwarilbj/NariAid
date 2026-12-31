@@ -1,12 +1,11 @@
 import { createHash } from 'crypto'
-import { GoogleGenAI } from '@google/genai'
-import type { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '@prisma/client'
 import { db } from '@/lib/db'
 import { getCyclePrediction, getCycleRiskAssessment } from '@/lib/cycle-prediction'
-import { AI_CONSENT_VERSION } from '@/lib/ai-consent'
+import { LOCAL_EMBEDDING_MODEL, LOCAL_EMBEDDING_DIMENSIONS, localEmbedding, localRelevance, requestedDateRange, isGeneralRecordQuery } from '@/lib/retrieval-local'
 
-export const EMBEDDING_MODEL = 'gemini-embedding-2'
-export const EMBEDDING_DIMENSIONS = 768
+export const EMBEDDING_MODEL = LOCAL_EMBEDDING_MODEL
+export const EMBEDDING_DIMENSIONS = LOCAL_EMBEDDING_DIMENSIONS
 
 type RagClient = PrismaClient | Prisma.TransactionClient
 
@@ -278,7 +277,7 @@ export async function upsertKnowledgeChunk(client: RagClient, userId: string, ch
     },
     select: { id: true },
   })
-  if (existing) await client.$executeRaw`UPDATE "HealthKnowledgeChunk" SET "embedding" = NULL WHERE "id" = ${saved.id}`
+  if (existing) await client.$executeRaw`UPDATE "HealthKnowledgeChunk" SET "embedding" = NULL WHERE "id" = ${saved.id} AND "contentHash" = ${hash}`
   return { id: saved.id, changed: true, needsEmbedding: true }
 }
 
@@ -286,71 +285,27 @@ export async function removeKnowledgeChunk(client: RagClient, userId: string, so
   await client.healthKnowledgeChunk.deleteMany({ where: { userId, sourceType, sourceId } })
 }
 
-function configuredApiKey() {
-  const value = String(process.env.GEMINI_API_KEY ?? '').trim()
-  return value && value !== 'your_actual_api_key_here' ? value : ''
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs = 8000): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Embedding request timed out')), timeoutMs)
-      }),
-    ])
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
-}
-
-async function generateEmbeddings(texts: string[], taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY'): Promise<Array<number[] | null>> {
-  const apiKey = configuredApiKey()
-  if (!apiKey || !texts.length) return texts.map(() => null)
-  try {
-    const ai = new GoogleGenAI({ apiKey })
-    const result = await withTimeout(ai.models.embedContent({
-      model: EMBEDDING_MODEL,
-      contents: texts.map((text) => text.slice(0, 8000)),
-      config: { outputDimensionality: EMBEDDING_DIMENSIONS, taskType },
-    }))
-    return texts.map((_, index) => {
-      const values = result.embeddings?.[index]?.values
-      if (!values || values.length !== EMBEDDING_DIMENSIONS || values.some((value) => !Number.isFinite(value))) return null
-      return values
-    })
-  } catch {
-    return texts.map(() => null)
-  }
-}
-
-export async function generateEmbedding(text: string): Promise<number[] | null> {
-  return (await generateEmbeddings([text], 'RETRIEVAL_QUERY'))[0]
-}
-
-export async function refreshChunkEmbeddingsIfAllowed(userId: string, chunks: Array<{ id: string; text: string }>) {
-  if (!chunks.length) return 0
-  const preference = await db.aiPreference.findUnique({ where: { userId }, select: { cloudAiEnabled: true, consentVersion: true } })
-  if (!preference?.cloudAiEnabled || preference.consentVersion !== AI_CONSENT_VERSION) return 0
-
+// Embeddings are generated locally even when cloud AI is disabled.
+export async function refreshChunkEmbeddings(userId: string, chunks: Array<{ id: string; text: string }>) {
   let embedded = 0
-  for (let start = 0; start < chunks.length; start += 20) {
-    const batch = chunks.slice(start, start + 20)
-    const vectors = await generateEmbeddings(batch.map((chunk) => chunk.text), 'RETRIEVAL_DOCUMENT')
-    for (const [index, vectorValues] of vectors.entries()) {
-      if (!vectorValues) continue
-      const vector = `[${vectorValues.join(',')}]`
-      const chunk = batch[index]
-      const updated = await db.$executeRaw`UPDATE "HealthKnowledgeChunk" SET "embedding" = ${vector}::vector, "embeddingModel" = ${EMBEDDING_MODEL}, "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ${chunk.id} AND "userId" = ${userId}`
-      if (updated) embedded++
-    }
+  const valid = chunks.filter(chunk => chunk.text.includes('\n'))
+  for (let start = 0; start < valid.length; start += 40) {
+    const batch = valid.slice(start, start + 40)
+    const values = batch.map(chunk => {
+      const hash = createHash('sha256').update(chunk.text).digest('hex')
+      const vector = `[${localEmbedding(chunk.text).join(',')}]`
+      return Prisma.sql`(${chunk.id}, ${hash}, ${vector}::vector)`
+    })
+    embedded += await db.$executeRaw`UPDATE "HealthKnowledgeChunk" AS target
+      SET "embedding" = data.embedding, "embeddingModel" = ${EMBEDDING_MODEL}, "updatedAt" = CURRENT_TIMESTAMP
+      FROM (VALUES ${Prisma.join(values)}) AS data(id, hash, embedding)
+      WHERE target."id" = data.id AND target."userId" = ${userId} AND target."contentHash" = data.hash`
   }
   return embedded
 }
 
-export async function refreshChunkEmbeddingIfAllowed(userId: string, chunkId: string, text: string) {
-  return (await refreshChunkEmbeddingsIfAllowed(userId, [{ id: chunkId, text }])) === 1
+export async function refreshChunkEmbedding(userId: string, chunkId: string, text: string) {
+  return (await refreshChunkEmbeddings(userId, [{ id: chunkId, text }])) === 1
 }
 
 export async function syncChunk(userId: string, chunk: KnowledgeChunkInput, client: RagClient = db) {
@@ -358,11 +313,12 @@ export async function syncChunk(userId: string, chunk: KnowledgeChunkInput, clie
 }
 
 export async function backfillUserKnowledge(userId: string, { embed = false }: { embed?: boolean } = {}) {
+  const syncStarted = new Date()
   const [profile, healthLogs, wellnessEntries, calendarEvents, reminders] = await Promise.all([
     db.userProfile.findUnique({ where: { userId } }),
-    db.healthLog.findMany({ where: { userId }, orderBy: { date: 'desc' }, take: 365 }),
-    db.wellnessEntry.findMany({ where: { userId }, orderBy: { date: 'desc' }, take: 180 }),
-    db.calendarEvent.findMany({ where: { userId }, orderBy: { date: 'desc' }, take: 180 }),
+    db.healthLog.findMany({ where: { userId }, orderBy: { date: 'desc' } }),
+    db.wellnessEntry.findMany({ where: { userId }, orderBy: { date: 'desc' } }),
+    db.calendarEvent.findMany({ where: { userId }, orderBy: { date: 'desc' } }),
     db.reminder.findMany({ where: { userId } }),
   ])
   const chunks: KnowledgeChunkInput[] = [
@@ -371,17 +327,43 @@ export async function backfillUserKnowledge(userId: string, { embed = false }: {
     ...wellnessEntries.map(buildWellnessChunk),
     ...calendarEvents.map(buildCalendarEventChunk),
     ...reminders.map(buildReminderChunk),
-    buildFedCycleChunk({ profile, healthLogs }),
+    buildFedCycleChunk({ profile, healthLogs: healthLogs.slice(0, 365) }),
   ]
 
-  let changed = 0
-  const pendingEmbeddings: Array<{ id: string; text: string }> = []
-  for (const chunk of chunks) {
-    const result = await upsertKnowledgeChunk(db, userId, chunk)
-    if (result.changed) changed++
-    if (embed && result.needsEmbedding) pendingEmbeddings.push({ id: result.id, text: `${chunk.title}\n${chunk.content}` })
+  const existing = await db.healthKnowledgeChunk.findMany({
+    where: { userId },
+    select: { id: true, sourceType: true, sourceId: true, contentHash: true, embeddingModel: true },
+  })
+  const bySource = new Map(existing.map(row => [`${row.sourceType}:${row.sourceId}`, row]))
+  const sourceKeys = new Set(chunks.map(chunk => `${chunk.sourceType}:${chunk.sourceId}`))
+  const stale = existing.filter(row => !sourceKeys.has(`${row.sourceType}:${row.sourceId}`))
+  if (stale.length) await db.healthKnowledgeChunk.deleteMany({ where: { userId, id: { in: stale.map(row => row.id) }, updatedAt: { lte: syncStarted } } })
+
+  const missing = chunks.filter(chunk => !bySource.has(`${chunk.sourceType}:${chunk.sourceId}`))
+  for (let start = 0; start < missing.length; start += 100) {
+    await db.healthKnowledgeChunk.createMany({
+      data: missing.slice(start, start + 100).map(chunk => ({
+        userId, sourceType: chunk.sourceType, sourceId: chunk.sourceId, sourceDate: chunk.sourceDate,
+        title: chunk.title, content: chunk.content, metadata: chunk.metadata as Prisma.InputJsonValue,
+        contentHash: contentHash(chunk),
+      })),
+      skipDuplicates: true,
+    })
   }
-  const embedded = embed ? await refreshChunkEmbeddingsIfAllowed(userId, pendingEmbeddings) : 0
+  let changed = missing.length
+  for (const chunk of chunks) {
+    const row = bySource.get(`${chunk.sourceType}:${chunk.sourceId}`)
+    if (row && row.contentHash !== contentHash(chunk)) {
+      const result = await upsertKnowledgeChunk(db, userId, chunk)
+      if (result.changed) changed++
+    }
+  }
+  const current = await db.healthKnowledgeChunk.findMany({
+    where: { userId, embeddingModel: { not: EMBEDDING_MODEL } },
+    select: { id: true, title: true, content: true },
+  })
+  const pendingEmbeddings = embed ? current.map(row => ({ id: row.id, text: `${row.title}\n${row.content}` })) : []
+  const embedded = embed ? await refreshChunkEmbeddings(userId, pendingEmbeddings) : 0
   return { total: chunks.length, changed, embedded }
 }
 
@@ -396,79 +378,51 @@ export async function syncFedCycleKnowledge(client: RagClient, userId: string) {
 }
 
 export async function ensureUserKnowledge(userId: string) {
-  const count = await db.healthKnowledgeChunk.count({ where: { userId } })
-  if (!count) await backfillUserKnowledge(userId, { embed: false })
-  const [profile, healthLogs] = await Promise.all([
-    db.userProfile.findUnique({ where: { userId } }),
-    db.healthLog.findMany({ where: { userId }, orderBy: { date: 'desc' }, take: 365 }),
-  ])
-  const chunk = buildFedCycleChunk({ profile, healthLogs })
-  await upsertKnowledgeChunk(db, userId, chunk)
+  // Reconcile every source, including older accounts and changes made outside the API.
+  await backfillUserKnowledge(userId, { embed: true })
 }
 
 interface SearchRow {
   id: string
-  source_type: string
-  source_date: Date | string | null
+  sourceType: string
+  sourceDate: Date | null
   title: string
   content: string
   metadata: Prisma.JsonValue | null
-  score: number
+  semantic: number
 }
 
-function normalizeRetrieved(row: SearchRow): RetrievedKnowledge {
-  return {
+export async function searchUserKnowledge(userId: string, query: string, { limit = 8 }: { allowEmbedding?: boolean; limit?: number } = {}) {
+  const queryVector = localEmbedding(query)
+  if (!queryVector.some(Boolean) && !isGeneralRecordQuery(query)) return []
+  const vector = `[${queryVector.join(',')}]`
+  let rows: SearchRow[]
+  try {
+    if (!queryVector.some(Boolean)) throw new Error('No query vector')
+    rows = await db.$queryRaw<SearchRow[]>`SELECT "id", "sourceType", "sourceDate", "title", "content", "metadata",
+      CASE WHEN "embeddingModel" = ${EMBEDDING_MODEL} AND "embedding" IS NOT NULL
+        THEN greatest(0, 1 - ("embedding" <=> ${vector}::vector)) ELSE 0 END AS semantic
+      FROM "HealthKnowledgeChunk" WHERE "userId" = ${userId}`
+  } catch {
+    const records = await db.healthKnowledgeChunk.findMany({
+      where: { userId },
+      select: { id: true, sourceType: true, sourceDate: true, title: true, content: true, metadata: true },
+    })
+    rows = records.map(row => ({ ...row, semantic: 0 }))
+  }
+  const range = requestedDateRange(query)
+  const general = isGeneralRecordQuery(query)
+  return rows.filter(row => !range || (row.sourceDate && row.sourceDate.toISOString().slice(0, 10) >= range.start && row.sourceDate.toISOString().slice(0, 10) <= range.end)).map(row => ({
     id: row.id,
-    sourceType: row.source_type,
-    sourceDate: row.source_date ? new Date(row.source_date) : null,
+    sourceType: row.sourceType,
+    sourceDate: row.sourceDate,
     title: row.title,
     content: row.content,
     metadata: row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata) ? row.metadata as Record<string, unknown> : null,
-    score: Number(row.score),
-  }
-}
-
-function keywordFallbackScore(query: string, title: string, content: string, sourceDate: Date | null) {
-  const words = query.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length >= 3)
-  const haystack = `${title} ${content}`.toLowerCase()
-  const matches = words.reduce((sum, word) => sum + (haystack.includes(word) ? 1 : 0), 0)
-  const keyword = words.length ? matches / words.length : 0
-  const ageDays = sourceDate ? Math.max(0, (Date.now() - sourceDate.getTime()) / 86400000) : 180
-  const recency = Math.exp(-ageDays / 90)
-  return keyword * 0.75 + recency * 0.25
-}
-
-export async function searchUserKnowledge(userId: string, query: string, { allowEmbedding, limit = 8 }: { allowEmbedding: boolean; limit?: number }) {
-  const embedding = allowEmbedding ? await generateEmbedding(query) : null
-  try {
-    let rows: SearchRow[]
-    if (embedding) {
-      const vector = `[${embedding.join(',')}]`
-      rows = await db.$queryRaw<SearchRow[]>`SELECT * FROM search_health_knowledge(${userId}, ${query}, ${vector}::vector, ${limit})`
-    } else {
-      rows = await db.$queryRaw<SearchRow[]>`SELECT * FROM search_health_knowledge(${userId}, ${query}, NULL, ${limit})`
-    }
-    return rows.map(normalizeRetrieved)
-  } catch {
-    const recent = await db.healthKnowledgeChunk.findMany({
-      where: { userId },
-      orderBy: { sourceDate: 'desc' },
-      take: 80,
-      select: { id: true, sourceType: true, sourceDate: true, title: true, content: true, metadata: true },
-    })
-    return recent
-      .map((chunk) => ({
-        id: chunk.id,
-        sourceType: chunk.sourceType,
-        sourceDate: chunk.sourceDate,
-        title: chunk.title,
-        content: chunk.content,
-        metadata: chunk.metadata && typeof chunk.metadata === 'object' && !Array.isArray(chunk.metadata) ? chunk.metadata as Record<string, unknown> : null,
-        score: keywordFallbackScore(query, chunk.title, chunk.content, chunk.sourceDate),
-      }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit)
-  }
+    score: localRelevance(query, row.title, row.content, Number(row.semantic), row.sourceDate) || (general && row.sourceType === 'health-log' ? 0.1 + (row.sourceDate ? Math.exp(-Math.max(0, Date.now() - row.sourceDate.getTime()) / 86400000 / 90) * 0.08 : 0) : 0),
+  })).filter(row => row.score > 0)
+    .sort((a, b) => b.score - a.score || (b.sourceDate?.getTime() ?? 0) - (a.sourceDate?.getTime() ?? 0))
+    .slice(0, Math.max(1, Math.min(limit, 10000)))
 }
 
 export function citationsFor(chunks: RetrievedKnowledge[]): RagCitation[] {

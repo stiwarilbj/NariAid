@@ -1,5 +1,5 @@
 import { after } from 'next/server'
-import { refreshChunkEmbeddingsIfAllowed, type KnowledgeChunkInput } from '@/lib/rag'
+import { refreshChunkEmbeddings, type KnowledgeChunkInput } from '@/lib/rag'
 
 export interface SyncedKnowledgeChunk {
   chunk: KnowledgeChunkInput
@@ -13,7 +13,7 @@ export function scheduleRagEmbeddings(userId: string, chunks: SyncedKnowledgeChu
   if (!pending.length) return
   after(async () => {
     try {
-      await refreshChunkEmbeddingsIfAllowed(userId, pending)
+      await refreshChunkEmbeddings(userId, pending)
     } catch {
       console.error('Failed to refresh a RAG embedding')
     }

@@ -36,7 +36,7 @@
   const moods = ['Very low', 'Low', 'Okay', 'Good', 'Great'];
   const nav = [
     ['overview', 'Overview', 'home'], ['calendar', 'Cycle calendar', 'calendar'],
-    ['journal', 'Health journal', 'book'], ['insights', 'Insights', 'chart'], ['privacy', 'Privacy', 'shield']
+    ['journal', 'Health journal', 'book'], ['insights', 'Insights', 'chart'], ['ask', 'Ask Nari', 'heart'], ['privacy', 'Privacy', 'shield']
   ];
   const storageKey = 'nariaid-pages-private-v1';
   const emptyData = () => ({ version: 1, cycle: null, entries: [] });
@@ -85,6 +85,7 @@
   let selectedMood = 0;
   let chartDays = 7;
   let noticeTimer;
+  let assistantMessages = [];
   function notify(message) {
     const el = $('#notice'); el.textContent = message; el.classList.add('visible');
     clearTimeout(noticeTimer); noticeTimer = setTimeout(() => el.classList.remove('visible'), 3500);
@@ -102,6 +103,7 @@
   window.addEventListener('hashchange', () => {
     const id = location.hash.slice(1);
     if (!nav.some(([key]) => key === id)) return;
+    if (page === 'ask' && id !== 'ask') assistantMessages = [];
     page = id; render(); window.scrollTo(0, 0); $('#main').focus({ preventScroll: true });
   });
   function cycleInfo() {
@@ -243,6 +245,23 @@
       <div class="stat"><strong>${avg('sleep')}</strong><span>Average sleep hours</span></div>
       </div></section></div>`;
   }
+  function askNari() {
+    const messages = assistantMessages.map(message => `<div class="chat-message ${message.role}"><strong>${message.role === 'user' ? 'You' : 'Ask Nari'}</strong><p>${esc(message.text)}</p>${message.sources?.length ? `<small>Sources · ${esc(message.sources.join(', '))}</small>` : ''}</div>`).join('');
+    return heading('Ask Nari', 'Ask about patterns in your journal. Answers use your current local entries.') +
+      `<section class="panel chat-panel"><div class="panel-head"><h2>Journal assistant</h2><button class="btn outline small" data-action="clear-chat" ${assistantMessages.length ? '' : 'disabled'}>Clear chat</button></div>
+      <p class="chart-caption">Private to this browser. Chat is cleared when you leave or reload this page. Guidance is informational.</p>
+      <div class="chat-messages" role="log" aria-live="polite">${messages || '<p>Try “What was my average sleep in the last 7 days?”</p>'}</div>
+      <div class="actions chat-suggestions">${['Summarize my recent check-ins', 'What is my average mood?', 'When is my next period?'].map(question => `<button class="btn outline small" data-action="ask-suggestion" data-question="${esc(question)}">${esc(question)}</button>`).join('')}</div>
+      <form id="ask-form"><label class="field">Your question<input name="question" maxlength="1000" required placeholder="Ask about your journal"></label><button class="btn" type="submit">Send</button></form></section>`;
+  }
+  function askQuestion(question) {
+    const text = String(question || '').trim().slice(0, 1000);
+    if (!text) return;
+    const answer = window.NariAidLocalAssistant.answer(text, data, cycleInfo());
+    assistantMessages.push({ role: 'user', text }, { role: 'assistant', ...answer });
+    render();
+    $('#ask-form input').focus();
+  }
   function privacy() {
     return heading('Privacy & data', 'You control your journal and where its data lives.') +
       `<div class="stack"><section class="panel"><h2>Stored on this device</h2>
@@ -261,7 +280,7 @@
     $('#workspace').innerHTML = demo
       ? `<strong>${icon('book')} Example workspace</strong><span class="mobile-label">Example</span><p>Fictional data for exploring.</p><button class="btn outline small" data-action="return-private">Return to journal</button>`
       : `<strong>${icon('shield')} Local journal</strong><span class="mobile-label">Local</span><p>Saved in this browser.</p><button class="text-link" data-action="signin">Sign in with Google</button>`;
-    const views = { overview, calendar, journal, insights, privacy };
+    const views = { overview, calendar, journal, insights, ask: askNari, privacy };
     $('#main').innerHTML = views[page]();
     document.title = nav.find(([id]) => id === page)[1] + ' | NariAid';
   }
@@ -294,7 +313,7 @@
   }
   function returnPrivate() {
     if (!demo) return;
-    data = privateData || emptyData(); demo = false;
+    assistantMessages = []; data = privateData || emptyData(); demo = false;
     selectedMood = data.entries.find(e => e.date === today)?.mood || 0;
     go('overview'); render(); notify('Returned to your local journal.');
   }
@@ -317,6 +336,8 @@
     const action = el.dataset.action;
     if (action.startsWith('go-')) { go(action.slice(3)); return; }
     if (action === 'close') { modal.close(); return; }
+    if (action === 'ask-suggestion') { askQuestion(el.dataset.question); return; }
+    if (action === 'clear-chat') { assistantMessages = []; render(); return; }
     if (action === 'mood') {
       selectedMood = Number(el.dataset.value);
       document.querySelectorAll('.mood').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.value) === selectedMood)));
@@ -340,7 +361,7 @@
       const ok = save(); modal.close(); render(); if (ok) notify('Check-in deleted.');
     }
     if (action === 'example' && !demo) {
-      privateData = data; data = exampleData(); demo = true; selectedMood = 5;
+      assistantMessages = []; privateData = data; data = exampleData(); demo = true; selectedMood = 5;
       go('overview'); render(); notify('Showing fictional example data.');
     }
     if (action === 'return-private') returnPrivate();
@@ -348,7 +369,7 @@
     if (action === 'erase') dialog('Erase local data', '<p>This permanently removes your private journal from this browser. Export a backup first if you want to keep it.</p><button class="btn full" data-action="confirm-erase">Erase my local data</button>');
     if (action === 'confirm-erase') {
       try { localStorage.removeItem(storageKey); } catch (_) { notify('Could not remove browser storage.'); return; }
-      privateData = null; demo = false; data = emptyData(); selectedMood = 0; modal.close(); render(); notify('Local data erased.');
+      assistantMessages = []; privateData = null; demo = false; data = emptyData(); selectedMood = 0; modal.close(); render(); notify('Local data erased.');
     }
     if (action === 'export') {
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}));
@@ -359,9 +380,10 @@
   });
   document.addEventListener('submit', async (event) => {
     const form = event.target;
-    if (!['cycle-form','entry-form','import-form'].includes(form.id)) return;
+    if (!['cycle-form','entry-form','import-form','ask-form'].includes(form.id)) return;
     event.preventDefault();
     const f = new FormData(form);
+    if (form.id === 'ask-form') { askQuestion(f.get('question')); return; }
     if (form.id === 'cycle-form') {
       data.cycle = { start: String(f.get('start')), length: Number(f.get('length')) };
       const ok = save(); modal.close(); render(); if (ok) notify('Cycle settings saved.');
@@ -380,7 +402,7 @@
         if (!file || file.size > 5000000) throw Error('Choose a backup smaller than 5 MB.');
         const imported = cleanData(JSON.parse(await file.text()));
         if (!confirm('Replace the current private workspace with this backup?')) return;
-        data = imported; demo = false; const ok = save(); modal.close(); render(); if (ok) notify('Backup imported.');
+        assistantMessages = []; data = imported; demo = false; const ok = save(); modal.close(); render(); if (ok) notify('Backup imported.');
       } catch (err) { $('#import-error').textContent = err.message || 'Could not read backup.'; }
     }
   });

@@ -1,10 +1,9 @@
-import { after, NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { ZodError } from 'zod'
 import { db } from '@/lib/db'
 import { isUnauthorized, requireUserId } from '@/lib/auth'
 import { aiPreferenceSchema, readJson, validationError } from '@/lib/api-validation'
 import { AI_CONSENT_VERSION } from '@/lib/ai-consent'
-import { backfillUserKnowledge } from '@/lib/rag'
 
 export const maxDuration = 60
 
@@ -15,7 +14,7 @@ function payload(preference: {
   decisionAt: Date | null
 }) {
   return {
-    cloudAiEnabled: preference.cloudAiEnabled,
+    cloudAiEnabled: preference.cloudAiEnabled && preference.consentVersion === AI_CONSENT_VERSION && Boolean(preference.consentedAt),
     consentVersion: preference.consentVersion,
     consentedAt: preference.consentedAt?.toISOString() ?? null,
     decisionAt: preference.decisionAt?.toISOString() ?? null,
@@ -69,15 +68,6 @@ export async function PUT(req: NextRequest) {
         decisionAt: now,
       },
     })
-    if (body.cloudAiEnabled) {
-      after(async () => {
-        try {
-          await backfillUserKnowledge(userId, { embed: true })
-        } catch {
-          console.error('Failed to refresh consented RAG embeddings')
-        }
-      })
-    }
     return NextResponse.json(payload(preference))
   } catch (error) {
     if (error instanceof ZodError) return validationError(error)

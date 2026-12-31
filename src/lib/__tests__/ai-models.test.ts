@@ -12,8 +12,7 @@ import { generateWithModelRotation, MODEL_CHAIN } from '@/lib/ai-models'
 
 const request = {
   apiKey: 'test-key',
-  systemInstruction: 'Use records safely',
-  contents: [{ role: 'user' as const, parts: [{ text: 'How was my sleep?' }] }],
+  topic: 'sleep' as const,
   timeoutMs: 100,
 }
 
@@ -22,14 +21,11 @@ describe('model rotation', () => {
     generateContent.mockReset()
   })
 
-  it('uses Gemma first and then the requested Gemini order', () => {
+  it('uses the free-tier Gemini model order', () => {
     expect(MODEL_CHAIN).toEqual([
-      'gemma-4-26b-a4b-it',
-      'gemini-3.5-flash',
-      'gemini-3-flash-preview',
-      'gemini-2.5-flash',
+      'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
-      'gemini-2.5-flash-lite',
+      'gemini-3.8-flash',
     ])
   })
 
@@ -38,7 +34,7 @@ describe('model rotation', () => {
       .mockRejectedValueOnce(new Error('429 RESOURCE_EXHAUSTED'))
       .mockResolvedValueOnce({ text: 'A grounded answer', promptFeedback: undefined })
     const result = await generateWithModelRotation(request)
-    expect(result.model).toBe('gemini-3.5-flash')
+    expect(result.model).toBe('gemini-3.1-flash-lite')
     expect(result.attempts.map((attempt) => attempt.status)).toEqual(['failed', 'succeeded'])
   })
 

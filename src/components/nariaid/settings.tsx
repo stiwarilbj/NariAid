@@ -46,7 +46,7 @@ const PRIVACY_POINTS = [
   'Database connections and sign-in sessions are encrypted in transit',
   'You can export your information or delete entries from your account',
   'NariAid is an informational tracker and is not a HIPAA-covered clinical record system',
-  'Cloud AI only receives retrieved record excerpts after you choose to enable it',
+  'Optional cloud AI receives predefined general topics only, never your records or messages',
 ]
 
 // ---------------------------------------------------------------------------
@@ -600,8 +600,8 @@ export default function Settings() {
                   <h2 className="text-base font-semibold text-[#4A1D2E] dark:text-[#F9D0DA]">Cloud AI for Ask Nari</h2>
                   <p className="text-xs leading-relaxed text-[#9B6B7B] dark:text-[#A07888]">
                     {cloudAiEnabled
-                      ? 'Relevant record excerpts may be sent to Google for a fuller answer.'
-                      : 'Your records stay in NariAid and the private safety assistant answers.'}
+                      ? 'Google receives predefined general topics only and may use free-tier requests to improve its products. Your records and messages stay in NariAid.'
+                      : 'Enable optional general education from Gemini. Google may use free-tier requests to improve its products. Your records and messages stay in NariAid.'}
                   </p>
                 </div>
               </div>

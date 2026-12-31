@@ -352,10 +352,10 @@ export default function AIChat() {
                       </div>
                       <h4 className="text-sm font-semibold text-[#4A1D2E] dark:text-[#F9D0DA]">Choose how Ask Nari handles your records</h4>
                       <p className="mt-2 text-xs leading-relaxed text-[#6B3A4A] dark:text-[#C9A0B0]">
-                        Cloud AI sends your question and up to eight relevant, identifier-stripped record excerpts to Google. Private mode keeps those excerpts inside NariAid and uses the built-in safety assistant.
+                        Optional cloud AI sends only predefined general education topics to Google. Your messages and health records stay in NariAid. Google may use free-tier requests to improve its products.
                       </p>
                       {!preference.cloudAvailable && (
-                        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-700">A cloud API key is not configured yet, so NariAid will safely fall back even if you allow cloud AI.</p>
+                        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-700">Cloud AI requires an eligible adult-only deployment and an API key. Private retrieval remains available.</p>
                       )}
                       <div className="mt-4 grid gap-2 sm:grid-cols-2">
                         <button type="button" disabled={consentSaving} onClick={() => saveConsent(true)} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#E8788A] px-3 text-xs font-semibold text-white disabled:opacity-50">
@@ -375,14 +375,14 @@ export default function AIChat() {
                               <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                                 <Sparkles className="h-3 w-3 text-[#E8788A]" />
                                 <span className="text-[10px] font-medium text-[#E8788A]">NariAid AI</span>
-                                {message.mode === 'cloud-rag' ? (
+                                {message.mode === 'cloud-general' || message.mode === 'cloud-rag' ? (
                                   <span className="inline-flex items-center gap-1 text-[9px] text-[#9B6B7B] dark:text-[#A07888]"><Cloud className="h-2.5 w-2.5" />{message.model}</span>
-                                ) : message.mode === 'local-risk-assistant' ? (
-                                  <span className="inline-flex items-center gap-1 text-[9px] text-[#9B6B7B] dark:text-[#A07888]"><ShieldCheck className="h-2.5 w-2.5" />Private fallback</span>
+                                ) : message.mode === 'local-rag' || message.mode === 'local-risk-assistant' ? (
+                                  <span className="inline-flex items-center gap-1 text-[9px] text-[#9B6B7B] dark:text-[#A07888]"><ShieldCheck className="h-2.5 w-2.5" />Private retrieval</span>
                                 ) : null}
                               </div>
                             )}
-                            <p>{message.content}</p>
+                            <p className="whitespace-pre-wrap">{message.content}</p>
                             {message.citations && message.citations.length > 0 && (
                               <div className="mt-2 flex flex-wrap gap-1.5 border-t border-[#F9D0DA]/30 pt-2 dark:border-[#4A2535]/40">
                                 {message.citations.slice(0, 4).map((citation, index) => (

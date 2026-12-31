@@ -2,6 +2,7 @@ import { readFileSync } from 'fs'
 import path from 'path'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  EMBEDDING_MODEL,
   buildHealthLogChunk,
   buildProfileChunk,
   citationsFor,
@@ -96,7 +97,7 @@ describe('chunk synchronization', () => {
     const hash = upsert.mock.calls[0][0].create.contentHash
     findUnique.mockResolvedValueOnce({ id: 'chunk-1', contentHash: hash, embeddingModel: '' })
     const second = await upsertKnowledgeChunk(client as never, 'user-a', chunk)
-    findUnique.mockResolvedValueOnce({ id: 'chunk-1', contentHash: hash, embeddingModel: 'gemini-embedding-2' })
+    findUnique.mockResolvedValueOnce({ id: 'chunk-1', contentHash: hash, embeddingModel: EMBEDDING_MODEL })
     const third = await upsertKnowledgeChunk(client as never, 'user-a', chunk)
 
     expect(first).toEqual({ id: 'chunk-1', changed: true, needsEmbedding: true })
