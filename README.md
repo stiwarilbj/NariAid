@@ -4,18 +4,20 @@
 
 Open the browser-based journal at [NariAid on GitHub Pages](https://stiwarilbj.github.io/NariAid/).
 The Pages site includes a cycle calendar, daily check-ins, a health journal, mood insights,
-and local backup and restore. It opens in a clearly marked example workspace; select
-**Start private tracking** to create a journal stored in that browser profile.
+and local backup and restore. Visitors can start a journal immediately without an
+account. The example workspace is available from **Privacy**.
 
-The Pages site is static and does not use Google sign-in, PostgreSQL, or cloud AI.
-Its data is not synced across devices. Use **Privacy** to export or erase local data.
+The Pages site is static and stores journal data in the browser. The optional
+**Sign in with Google** link opens the separate NariAid cloud workspace at
+https://nari-aid.vercel.app. Local entries are not transferred automatically.
+Use **Privacy** to export or erase local data.
 Browser storage is not encrypted by NariAid and can be lost if site data is cleared.
 
-The static files live in `pages/`. GitHub Actions publishes them on changes to that
+The static files live in `site/`. GitHub Actions publishes them on changes to that
 directory or the Pages workflow. To preview locally, run:
 
 ```bash
-python3 -m http.server 8080 --directory pages
+python3 -m http.server 8080 --directory site
 ```
 
 Then open `http://localhost:8080`. The full server application remains available below.
@@ -30,17 +32,16 @@ Run these to start:
 ```bash
 cd NariAid-main
 npm install
-cp .env.example .env
-npm run db:setup
-npm run rag:backfill
 npm run dev
 ```
 
-Open `http://localhost:3000`, sign in with Google, and you are good to go.
+Open `http://localhost:3000` to use the local journal without signing in.
+Google sign-in is available for the cloud workspace when the server is configured.
 
 ## Add the environment values
 
-Fill these in inside `.env`:
+For the cloud workspace, copy `.env.example` to `.env` if you do not already have
+one, then fill in these server values.
 
 ```env
 DATABASE_URL="your-neon-postgres-url"
@@ -52,6 +53,18 @@ GEMINI_API_KEY="your-gemini-api-key"
 ```
 
 The Gemini key is optional for private fallback mode. Cloud AI needs it. Never put a real key in Git or browser code.
+
+Create a **Web application** OAuth client in the
+[Google Cloud console](https://console.cloud.google.com/apis/credentials). Add
+`http://localhost:3000/api/auth/callback/google` to its authorized redirect URIs
+for local development. For a deployed server, add its exact HTTPS callback URL
+and set `NEXTAUTH_URL` to the server's public origin. Use a random
+`NEXTAUTH_SECRET` and a working PostgreSQL connection. After configuring the
+database, run `npm run db:setup` and `npm run rag:backfill` for a new development
+database. Restart the server after changing environment values.
+
+The local journal and cloud workspace store data separately. Export a local
+backup from **Privacy** before switching if you want to retain it.
 
 ## How the RAG chat works
 

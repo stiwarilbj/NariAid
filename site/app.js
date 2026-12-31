@@ -78,11 +78,11 @@
   }
   let privateData = null;
   try { const saved = localStorage.getItem(storageKey); if (saved) privateData = cleanData(JSON.parse(saved)); } catch (_) { /* Unavailable or invalid storage: do not overwrite it automatically. */ }
-  let demo = !privateData;
-  let data = privateData || exampleData();
+  let demo = false;
+  let data = privateData || emptyData();
   let page = nav.some(([id]) => location.hash === '#' + id) ? location.hash.slice(1) : 'overview';
   let month = today.slice(0, 7) + '-01';
-  let selectedMood = 4;
+  let selectedMood = 0;
   let chartDays = 7;
   let noticeTimer;
   function notify(message) {
@@ -91,7 +91,7 @@
   }
   function save() {
     if (demo) return true;
-    try { localStorage.setItem(storageKey, JSON.stringify(data)); return true; }
+    try { localStorage.setItem(storageKey, JSON.stringify(data)); privateData = data; return true; }
     catch (_) { notify('Browser storage is unavailable. Export a backup from Privacy.'); return false; }
   }
   function go(id) {
@@ -153,7 +153,7 @@
     return `<section class="panel checkin"><h2>Today’s check-in</h2><p>How are you feeling today?</p>
       ${moodPicker(selectedMood)}
       <label class="field">Any notes? <span>(optional)</span><textarea id="quick-notes" maxlength="2000" placeholder="Energy, symptoms, or anything else…">${esc(existing?.notes || '')}</textarea></label>
-      <button class="btn full" data-action="quick-save">${existing ? 'Update today’s check-in' : 'Log today'}</button>
+      <button class="btn full" data-action="quick-save" ${selectedMood ? '' : 'disabled'}>${existing ? 'Update today’s check-in' : 'Log today'}</button>
     </section>`;
   }
   function sortedEntries() { return [...data.entries].sort((a,b) => b.date.localeCompare(a.date)); }
@@ -249,8 +249,9 @@
       <p>Personal entries are saved in this browser’s local storage. This site does not send journal data to a server. Anyone with access to this browser profile may be able to view it. Clearing site data can remove your entries.</p>
       <div class="actions"><button class="btn outline" data-action="export">Export backup</button>
       <button class="btn outline" data-action="import">Import backup</button>
-      ${demo ? '<button class="btn" data-action="start-private">Start private tracking</button>' : '<button class="btn outline" data-action="erase">Erase local data</button>'}</div></section>
-      <section class="panel"><h2>About this workspace</h2><p>${demo ? 'You are exploring fictional example data. Start private tracking to create your own journal.' : 'Your private workspace is saved only in this browser profile.'} The full NariAid application also supports a separate server deployment.</p>
+      ${demo ? '<button class="btn" data-action="return-private">Return to my journal</button>' : '<button class="btn outline" data-action="erase">Erase local data</button><button class="btn outline" data-action="example">Explore example</button>'}</div></section>
+      <section class="panel"><h2>About this workspace</h2><p>${demo ? 'You are exploring fictional example data. Your local journal is kept separately.' : 'Your private workspace is saved only in this browser profile.'} Google sign-in opens a separate cloud workspace. Local entries are not transferred automatically.</p>
+      <button class="btn outline" data-action="signin">Google sign-in options</button>
       <p class="footnote">NariAid does not diagnose or treat conditions. For urgent symptoms, contact local emergency care.</p></section></div>`;
   }
   function render() {
@@ -258,8 +259,8 @@
     if (current) selectedMood = current.mood;
     $('#navigation').innerHTML = nav.map(([id,label,ic]) => `<a class="nav-link" href="#${id}" ${page === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`).join('');
     $('#workspace').innerHTML = demo
-      ? `<strong>${icon('book')} Example workspace</strong><span class="mobile-label">Example</span><p>Explore with fictional data or start your own journal.</p><button class="btn outline small" data-action="start-private">Start private tracking</button>`
-      : `<strong>${icon('shield')} Private workspace</strong><span class="mobile-label">Private</span><p>Saved in this browser.</p><button class="text-link" data-action="go-privacy">Manage data</button>`;
+      ? `<strong>${icon('book')} Example workspace</strong><span class="mobile-label">Example</span><p>Fictional data for exploring.</p><button class="btn outline small" data-action="return-private">Return to journal</button>`
+      : `<strong>${icon('shield')} Local journal</strong><span class="mobile-label">Local</span><p>Saved in this browser.</p><button class="text-link" data-action="signin">Sign in with Google</button>`;
     const views = { overview, calendar, journal, insights, privacy };
     $('#main').innerHTML = views[page]();
     document.title = nav.find(([id]) => id === page)[1] + ' | NariAid';
@@ -291,12 +292,24 @@
       ${e ? `<button class="btn outline" type="button" data-action="delete-entry" data-date="${date}">Delete</button>` : ''}</div>
       <input type="hidden" name="original" value="${e ? date : ''}"></form>`);
   }
-  function startPrivate() {
+  function returnPrivate() {
     if (!demo) return;
-    data = emptyData(); demo = false;
-    const persisted = save(); selectedMood = 3;
-    modal.close(); page = 'overview'; go('overview'); render();
-    if (persisted) notify('Private workspace started. Set your cycle or add a check-in.');
+    data = privateData || emptyData(); demo = false;
+    selectedMood = data.entries.find(e => e.date === today)?.mood || 0;
+    go('overview'); render(); notify('Returned to your local journal.');
+  }
+  function signInDialog() {
+    const configured = $('meta[name="nariaid-signin"]')?.content;
+    let url;
+    try {
+      url = new URL(configured, location.href);
+      if (!configured || (url.origin !== location.origin && url.protocol !== 'https:')) throw Error();
+    } catch {
+      dialog('Google sign-in', '<p>Cloud sign-in is unavailable on this deployment. Your local journal remains available.</p>');
+      return;
+    }
+    dialog('Google sign-in', `<p>Open the NariAid cloud workspace with Google. Your local journal stays in this browser and will not be transferred automatically.</p>
+      <a class="btn full" href="${esc(url.href)}">Continue to sign-in</a>`);
   }
   document.addEventListener('click', (event) => {
     const el = event.target.closest('[data-action]');
@@ -307,6 +320,7 @@
     if (action === 'mood') {
       selectedMood = Number(el.dataset.value);
       document.querySelectorAll('.mood').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.value) === selectedMood)));
+      $('[data-action="quick-save"]').disabled = false;
     }
     if (action === 'quick-save') {
       const existing = data.entries.find(e => e.date === today);
@@ -325,14 +339,16 @@
       data.entries = data.entries.filter(e => e.date !== el.dataset.date);
       const ok = save(); modal.close(); render(); if (ok) notify('Check-in deleted.');
     }
-    if (action === 'start-private') {
-      dialog('Start private tracking', '<p>Your example data will be replaced with an empty workspace saved in this browser.</p><button class="btn full" data-action="confirm-private">Start my workspace</button>');
+    if (action === 'example' && !demo) {
+      privateData = data; data = exampleData(); demo = true; selectedMood = 5;
+      go('overview'); render(); notify('Showing fictional example data.');
     }
-    if (action === 'confirm-private') startPrivate();
+    if (action === 'return-private') returnPrivate();
+    if (action === 'signin') signInDialog();
     if (action === 'erase') dialog('Erase local data', '<p>This permanently removes your private journal from this browser. Export a backup first if you want to keep it.</p><button class="btn full" data-action="confirm-erase">Erase my local data</button>');
     if (action === 'confirm-erase') {
       try { localStorage.removeItem(storageKey); } catch (_) { notify('Could not remove browser storage.'); return; }
-      demo = true; data = exampleData(); selectedMood = 4; modal.close(); render(); notify('Local data erased.');
+      privateData = null; demo = false; data = emptyData(); selectedMood = 0; modal.close(); render(); notify('Local data erased.');
     }
     if (action === 'export') {
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}));
