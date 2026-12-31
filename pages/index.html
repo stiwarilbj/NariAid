@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf7f4">
+  <meta name="description" content="NariAid is a private, browser-based cycle and wellness journal. Track check-ins and explore your patterns at your own pace.">
+  <title>NariAid | Cycle &amp; wellness journal</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Main navigation">
+      <a class="brand" href="#overview" aria-label="NariAid overview">
+        <img src="./mark.svg" width="42" height="42" alt="">
+        <span>NariAid</span>
+      </a>
+      <nav id="navigation" class="navigation"></nav>
+      <div class="workspace" id="workspace"></div>
+    </aside>
+    <main id="main" class="main" tabindex="-1"></main>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="notice" class="notice" role="status" aria-live="polite"></div>
+  <noscript><p class="noscript">NariAid needs JavaScript to run its journal in your browser. Please enable it and reload.</p></noscript>
+</body>
+</html>
