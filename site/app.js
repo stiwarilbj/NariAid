@@ -462,7 +462,8 @@
       dialog('Google sign-in', '<p>Cloud sign-in is unavailable on this deployment. Your local journal remains available.</p>');
       return;
     }
-    url.searchParams.set('callbackUrl', new URL('/local/index.html', url.origin).href);
+    // The hosted home page also works on older deployments that lack the journal route.
+    url.searchParams.set('callbackUrl', new URL(hosted ? '/local/index.html' : '/', url.origin).href);
     dialog('Google sign-in', `<p>Sign in to save your journal to your account. ${hosted ? 'Your local journal stays here after sign-in.' : 'Export a backup first, then import it in the hosted journal to transfer your entries.'}</p>
       ${!hosted ? '<button class="btn outline full" data-action="export">Download backup</button>' : ''}
       <a class="btn full" href="${esc(url.href)}">Continue to sign-in</a>`);
