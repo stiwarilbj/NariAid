@@ -32,8 +32,8 @@
       const request = action(transaction.objectStore('journal'));
       request.onsuccess = () => { result = request.result; };
       transaction.oncomplete = () => resolve(result);
-      transaction.onerror = () => reject(transaction.error || Error('Browser database failed.'));
-      transaction.onabort = () => reject(transaction.error || Error('Browser database was interrupted.'));
+      transaction.onerror = () => reject(transaction.error || Error('Browser database failed'));
+      transaction.onabort = () => reject(transaction.error || Error('Browser database was interrupted'));
     });
   }
   async function read() {

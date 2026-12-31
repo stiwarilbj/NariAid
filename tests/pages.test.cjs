@@ -34,14 +34,14 @@ test('Gemini only receives fixed public notes and keeps keys out of URLs', async
   const calls = [];
   const { window } = load('gemini.js', { fetch: async (url, options) => {
     calls.push({ url, options });
-    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'General summary.' }] } }] }) };
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'General summary. Speak with a clinician.' }] } }] }) };
   } });
   const gemini = window.NariAidGemini;
   await assert.rejects(gemini.guide('sleep'), /key/);
   gemini.setKey('a'.repeat(32));
   await assert.rejects(gemini.guide('private journal text'), /topic/);
   const result = await gemini.guide('sleep');
-  assert.equal(result.text, 'General summary.');
+  assert.equal(result.text, 'General summary, speak with a clinician');
   assert.match(calls[0].url, /gemini-3\.5-flash-lite/);
   assert.ok(!calls[0].url.includes('a'.repeat(32)));
   assert.equal(calls[0].options.headers['x-goog-api-key'], 'a'.repeat(32));

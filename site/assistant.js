@@ -10,12 +10,12 @@
     ['period', /\b(period|bleeding|cycle|menstrual|ovulation)\b/i, 'Period', '']
   ];
   const education = {
-    sleep: 'A regular schedule and a comfortable, dark room can support sleep. Track duration and how rested you feel. Speak with a clinician if sleep problems persist.',
-    mood: 'Mood logs can help you notice changes over time. A single score cannot explain their cause. Consider speaking with a clinician if low mood persists or disrupts daily life.',
-    energy: 'Energy can vary with sleep, stress and activity. Tracking these together can help you notice patterns. Speak with a clinician about persistent or unexplained fatigue.',
-    symptoms: 'Record the timing and intensity of symptoms to help describe changes to a clinician. Seek prompt care for sudden severe or worsening symptoms.',
-    notes: 'A short journal can help you notice patterns in daily habits. Only record details you feel comfortable storing.',
-    period: 'Cycle estimates can vary from month to month. Seek medical advice for unusually heavy or persistent bleeding.'
+    sleep: 'A regular schedule and a comfortable, dark room can support sleep, so track duration and how rested you feel and speak with a clinician if sleep problems persist',
+    mood: 'Mood logs can help you notice changes over time, though a single score cannot explain their cause, and a clinician can help if low mood persists or disrupts daily life',
+    energy: 'Energy can vary with sleep, stress and activity, so tracking them together can help you notice patterns and a clinician can help with persistent or unexplained fatigue',
+    symptoms: 'Record the timing and intensity of symptoms to describe changes to a clinician, and seek prompt care for sudden severe or worsening symptoms',
+    notes: 'A short journal can help you notice patterns in daily habits, so record only details you feel comfortable storing',
+    period: 'Cycle estimates can vary from month to month, and unusually heavy or persistent bleeding warrants medical advice'
   };
   function dateKey(date) {
     return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
@@ -43,20 +43,20 @@
   }
   function answer(question, data, cycle, now = new Date()) {
     if (/\b(chest pain|trouble breathing|difficulty breathing|fainting|passed out|severe pelvic pain)\b/i.test(question)) {
-      return { text: 'If you are experiencing chest pain, trouble breathing, fainting or sudden severe pelvic pain, seek urgent medical care now. Contact local emergency services if symptoms feel emergent.', sources: [] };
+      return { text: 'If you are experiencing chest pain, trouble breathing, fainting or sudden severe pelvic pain, seek urgent medical care now and contact local emergency services if symptoms feel emergent', sources: [] };
     }
     const selected = fields.filter(([, pattern]) => pattern.test(question));
     const personal = /\b(my|me|mine|i|last|today|yesterday|compare|summarize|summary|trend|patterns?)\b/i.test(question);
     const range = rangeFor(question, now);
     if (!personal && !range) {
       if (selected.length) return { text: education[selected[0][0]], sources: [] };
-      return { text: 'Ask about your sleep, mood, energy, symptoms, period or recent check-ins. I can summarize your saved entries here in your browser.', sources: [] };
+      return { text: 'Ask about your sleep, mood, energy, symptoms, period or recent check-ins and I can summarize your saved entries here in your browser', sources: [] };
     }
     if (selected.some(([key]) => key === 'period') && /\b(next|estimate|phase|prediction|when)\b/i.test(question) && !cycle) {
-      return { text: 'Set up your cycle first to see an estimate. Cycle timing can vary.', sources: [] };
+      return { text: 'Set up your cycle first to see an estimate, as cycle timing can vary', sources: [] };
     }
     if (selected.some(([key]) => key === 'period') && /\b(next|estimate|phase|prediction|when)\b/i.test(question) && cycle) {
-      return { text: 'Your next period is estimated around ' + cycle.next + ', with current cycle day ' + cycle.day + ' of ' + cycle.length + '. Timing can vary. This estimate is unsuitable for contraception.', sources: ['Cycle settings'] };
+      return { text: 'Your next period is estimated around ' + cycle.next + ', with current cycle day ' + cycle.day + ' of ' + cycle.length + ' (timing can vary and this estimate is unsuitable for contraception)', sources: ['Cycle settings'] };
     }
     const generic = /\b(check.ins?|logs?|entries|records?|summary|summarize|trends?|patterns?|compare)\b/i.test(question);
     const requested = selected.length ? selected : generic ? fields.slice(0, 3) : [];
@@ -70,7 +70,7 @@
           return { entry, score: terms.filter(term => body.includes(term)).length };
         }).filter(hit => hit.score > 0)
         .sort((a, b) => b.score - a.score || b.entry.date.localeCompare(a.entry.date));
-      if (!hits.length) return { text: 'I could not find matching notes or symptoms. Try a specific word from a check-in.', sources: [] };
+      if (!hits.length) return { text: 'I could not find matching notes or symptoms, so try a specific word from a check-in', sources: [] };
       const top = hits.slice(0, 5);
       return { text: 'Matching check-ins:\n' + top.map(({ entry }) => entry.date + ' · ' + [entry.symptoms, entry.notes].filter(Boolean).join(' · ').slice(0, 300)).join('\n'),
         sources: top.map(({ entry }) => entry.date) };
@@ -87,15 +87,15 @@
       });
       return { entry, values };
     }).filter(row => row.values.length);
-    if (!matching.length) return { text: 'I could not find matching check-ins' + (range ? ' in that date range' : '') + '. Add an entry in your health journal or try another question.', sources: [] };
+    if (!matching.length) return { text: 'I could not find matching check-ins' + (range ? ' in that date range' : '') + ', so add an entry in your health journal or try another question', sources: [] };
     let text = 'From your matching check-ins:\n' + matching.slice(0, 5).map(row => row.entry.date + ' · ' + row.values.join(' · ')).join('\n');
     if (requested.length === 1 && ['sleep', 'mood', 'energy'].includes(requested[0][0]) && /\b(average|trend|compare|pattern|change)\b/i.test(question)) {
       const values = matching.map(row => row.entry[requested[0][0]]).filter(Number.isFinite);
       const average = items => (items.reduce((sum, value) => sum + value, 0) / items.length).toFixed(1);
-      if (values.length) text += '\nAverage across ' + values.length + ' recorded values: ' + average(values) + (requested[0][0] === 'sleep' ? ' hours.' : ' out of 5.');
+      if (values.length) text += '\nAverage across ' + values.length + ' recorded values: ' + average(values) + (requested[0][0] === 'sleep' ? ' hours' : ' out of 5');
       if (values.length >= 4 && /\b(trends?|patterns?|compare|change)\b/i.test(question)) {
         const half = Math.floor(values.length / 2);
-        text += ' The newer ' + half + ' averaged ' + average(values.slice(0, half)) + ' and the older ' + half + ' averaged ' + average(values.slice(-half)) + '.';
+        text += ', with the newer ' + half + ' averaged ' + average(values.slice(0, half)) + ' and the older ' + half + ' averaged ' + average(values.slice(-half));
       }
     }
     return { text, sources: matching.slice(0, 5).map(row => row.entry.date) };
