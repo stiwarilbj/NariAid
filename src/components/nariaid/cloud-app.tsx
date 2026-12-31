@@ -99,6 +99,9 @@ export default function CloudApp() {
               <span className="sm:hidden">Ask</span>
               <span className="hidden sm:inline">Ask Nari</span>
             </button>
+            <a href="/local/index.html#privacy" className="rounded-full border border-[#F9D0DA] px-2.5 py-1.5 text-xs font-semibold text-[#8F5366] dark:text-[#F9D0DA]">
+              Browser journal
+            </a>
             <NotificationCenter />
             <div className="hidden items-baseline gap-1 sm:flex">
               <span className="text-xs text-[#9B6B7B] dark:text-[#A07888]">Hello,</span>

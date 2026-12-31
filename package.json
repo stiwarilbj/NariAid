@@ -14,7 +14,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:extensions": "prisma db execute --file prisma/sql/extensions.sql --schema prisma/schema.prisma",
     "db:rag": "prisma db execute --file prisma/migrations/20260824000000_health_rag/migration.sql --schema prisma/schema.prisma",
-    "db:setup": "npm run db:extensions && npm run db:push && npm run db:rag",
+    "db:setup": "prisma migrate deploy",
     "db:reset": "prisma migrate reset",
     "rag:backfill": "tsx scripts/backfill-rag.ts",
     "test": "vitest run",

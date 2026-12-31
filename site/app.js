@@ -86,13 +86,17 @@
   let chartDays = 7;
   let noticeTimer;
   let assistantMessages = [];
+  const hosted = location.pathname === '/local/index.html';
+  const syncKey = 'nariaid-cloud-sync-v1';
+  let cloud = { status: hosted ? 'checking' : 'local', userId: '', revision: 0, enabled: false, busy: false };
+  let syncTimer;
   function notify(message) {
     const el = $('#notice'); el.textContent = message; el.classList.add('visible');
     clearTimeout(noticeTimer); noticeTimer = setTimeout(() => el.classList.remove('visible'), 3500);
   }
   function save() {
     if (demo) return true;
-    try { localStorage.setItem(storageKey, JSON.stringify(data)); privateData = data; return true; }
+    try { localStorage.setItem(storageKey, JSON.stringify(data)); privateData = data; queueCloudSave(); return true; }
     catch (_) { notify('Browser storage is unavailable. Export a backup from Privacy.'); return false; }
   }
   function go(id) {
@@ -262,24 +266,118 @@
     render();
     $('#ask-form input').focus();
   }
+  function cloudPanel() {
+    if (!hosted) return `<section class="panel"><h2>Cloud journal</h2>
+      <p>Sign in on the hosted NariAid app to save a journal across devices. Export a backup here, then import it in the hosted journal.</p>
+      <button class="btn outline" data-action="signin">Sign in with Google</button></section>`;
+    if (cloud.status === 'checking') return '<section class="panel"><h2>Cloud journal</h2><p>Checking sign-in…</p></section>';
+    if (cloud.status !== 'signedin') return `<section class="panel"><h2>Cloud journal</h2>
+      <p>${cloud.status === 'unavailable' ? 'Cloud storage is unavailable right now. Your local journal remains available.' : 'Sign in to save this journal to your account.'}</p>
+      <button class="btn outline" data-action="signin">Sign in with Google</button></section>`;
+    return `<section class="panel"><h2>Cloud journal</h2>
+      <p>${cloud.enabled ? 'Cloud sync is on. Changes are saved to this browser and your account.' : 'Choose Save to cloud or Load cloud journal to enable sync on this browser.'}</p>
+      <div class="actions"><button class="btn" data-action="cloud-save" ${cloud.busy || demo ? 'disabled' : ''}>Save to cloud</button>
+      <button class="btn outline" data-action="cloud-load" ${cloud.busy || !cloud.revision || demo ? 'disabled' : ''}>Load cloud journal</button>
+      <a class="btn outline" href="/">Full dashboard</a>
+      <a class="btn outline" data-action="signout" href="/api/auth/signout?callbackUrl=%2Flocal%2Findex.html">Sign out</a></div></section>`;
+  }
   function privacy() {
     return heading('Privacy & data', 'You control your journal and where its data lives.') +
       `<div class="stack"><section class="panel"><h2>Stored on this device</h2>
-      <p>Personal entries are saved in this browser’s local storage. This site does not send journal data to a server. Anyone with access to this browser profile may be able to view it. Clearing site data can remove your entries.</p>
+      <p>Personal entries are saved in this browser’s local storage. Cloud sync is optional on the hosted app. Anyone with access to this browser profile may be able to view local entries. Clearing site data can remove them.</p>
       <div class="actions"><button class="btn outline" data-action="export">Export backup</button>
       <button class="btn outline" data-action="import">Import backup</button>
       ${demo ? '<button class="btn" data-action="return-private">Return to my journal</button>' : '<button class="btn outline" data-action="erase">Erase local data</button><button class="btn outline" data-action="example">Explore example</button>'}</div></section>
-      <section class="panel"><h2>About this workspace</h2><p>${demo ? 'You are exploring fictional example data. Your local journal is kept separately.' : 'Your private workspace is saved only in this browser profile.'} Google sign-in opens a separate cloud workspace. Local entries are not transferred automatically.</p>
-      <button class="btn outline" data-action="signin">Google sign-in options</button>
+      ${cloudPanel()}
+      <section class="panel"><h2>About this workspace</h2><p>${demo ? 'You are exploring fictional example data. Your local journal is kept separately.' : 'Browser journal sync is separate from the full dashboard’s health logs.'}</p>
       <p class="footnote">NariAid does not diagnose or treat conditions. For urgent symptoms, contact local emergency care.</p></section></div>`;
+  }
+  function syncPreference(enabled) {
+    cloud.enabled = enabled;
+    try {
+      if (enabled) localStorage.setItem(syncKey, JSON.stringify({ userId: cloud.userId, revision: cloud.revision }));
+      else localStorage.removeItem(syncKey);
+    } catch (_) {}
+  }
+  async function initializeCloud() {
+    if (!hosted) return;
+    try {
+      const session = await fetch('/api/auth/session', { cache: 'no-store' }).then(response => response.json());
+      if (!session?.user?.id) { cloud.status = 'signedout'; syncPreference(false); return; }
+      const response = await fetch('/api/browser-journal', { cache: 'no-store' });
+      if (!response.ok) throw Error();
+      const saved = await response.json();
+      cloud = { status: 'signedin', userId: session.user.id, revision: saved.revision, enabled: false, busy: false };
+      let preference;
+      try { preference = JSON.parse(localStorage.getItem(syncKey) || 'null'); } catch (_) {}
+      if (preference?.userId === cloud.userId && preference.revision === cloud.revision) syncPreference(true);
+      else {
+        syncPreference(false);
+        if (preference?.userId === cloud.userId) notify('Cloud journal changed. Open Privacy to review it.');
+      }
+    } catch (_) { cloud.status = 'unavailable'; cloud.enabled = false; }
+    finally { if (page === 'privacy') render(); else if (hosted) renderWorkspace(); }
+  }
+  function queueCloudSave() {
+    if (!cloud.enabled || demo) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => saveCloud(false), 800);
+  }
+  async function saveCloud(manual) {
+    if (cloud.status !== 'signedin' || cloud.busy || demo || (!manual && !cloud.enabled)) return;
+    if (manual && cloud.revision && !confirm('Replace the saved cloud journal with this browser journal and enable sync?')) return;
+    cloud.busy = true;
+    const snapshot = JSON.stringify(data);
+    try {
+      const response = await fetch('/api/browser-journal', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: cloud.revision, payload: JSON.parse(snapshot) }),
+      });
+      if (response.status === 409) {
+        syncPreference(false);
+        const current = await fetch('/api/browser-journal', { cache: 'no-store' });
+        if (current.ok) cloud.revision = (await current.json()).revision;
+        notify('Cloud journal changed. Review it before saving again.');
+        return;
+      }
+      if (!response.ok) throw Error();
+      cloud.revision = (await response.json()).revision;
+      syncPreference(true);
+      if (manual) notify('Journal saved to your account. Sync is on.');
+    } catch (_) { notify('Cloud save failed. Your local journal is still saved.'); }
+    finally {
+      cloud.busy = false;
+      if (cloud.enabled && JSON.stringify(data) !== snapshot) queueCloudSave();
+      if (page === 'privacy') render();
+    }
+  }
+  async function loadCloud() {
+    if (cloud.status !== 'signedin' || cloud.busy || demo) return;
+    if (!confirm('Replace this browser journal with the saved cloud journal and enable sync?')) return;
+    cloud.busy = true;
+    try {
+      const response = await fetch('/api/browser-journal', { cache: 'no-store' });
+      if (!response.ok) throw Error();
+      const saved = await response.json();
+      if (!saved.payload) throw Error();
+      const incoming = cleanData(saved.payload);
+      localStorage.setItem(storageKey, JSON.stringify(incoming));
+      data = incoming; privateData = incoming; assistantMessages = [];
+      cloud.revision = saved.revision; syncPreference(true);
+      notify('Cloud journal loaded. Sync is on.');
+    } catch (_) { notify('Could not load the cloud journal.'); }
+    finally { cloud.busy = false; if (page === 'privacy') render(); }
+  }
+  function renderWorkspace() {
+    $('#workspace').innerHTML = demo
+      ? `<strong>${icon('book')} Example workspace</strong><span class="mobile-label">Example</span><p>Fictional data for exploring.</p><button class="btn outline small" data-action="return-private">Return to journal</button>`
+      : `<strong>${icon('shield')} ${cloud.enabled ? 'Synced journal' : 'Local journal'}</strong><span class="mobile-label">Local</span><p>${cloud.enabled ? 'Cloud sync enabled.' : 'Saved in this browser.'}</p>${cloud.status === 'signedin' ? '<button class="text-link" data-action="go-privacy">Cloud settings</button>' : '<button class="text-link" data-action="signin">Sign in with Google</button>'}`;
   }
   function render() {
     const current = data.entries.find(e => e.date === today);
     if (current) selectedMood = current.mood;
     $('#navigation').innerHTML = nav.map(([id,label,ic]) => `<a class="nav-link" href="#${id}" ${page === id ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`).join('');
-    $('#workspace').innerHTML = demo
-      ? `<strong>${icon('book')} Example workspace</strong><span class="mobile-label">Example</span><p>Fictional data for exploring.</p><button class="btn outline small" data-action="return-private">Return to journal</button>`
-      : `<strong>${icon('shield')} Local journal</strong><span class="mobile-label">Local</span><p>Saved in this browser.</p><button class="text-link" data-action="signin">Sign in with Google</button>`;
+    renderWorkspace();
     const views = { overview, calendar, journal, insights, ask: askNari, privacy };
     $('#main').innerHTML = views[page]();
     document.title = nav.find(([id]) => id === page)[1] + ' | NariAid';
@@ -327,7 +425,9 @@
       dialog('Google sign-in', '<p>Cloud sign-in is unavailable on this deployment. Your local journal remains available.</p>');
       return;
     }
-    dialog('Google sign-in', `<p>Open the NariAid cloud workspace with Google. Your local journal stays in this browser and will not be transferred automatically.</p>
+    url.searchParams.set('callbackUrl', new URL('/local/index.html', url.origin).href);
+    dialog('Google sign-in', `<p>Sign in to save your journal to your account. ${hosted ? 'Your local journal stays here after sign-in.' : 'Export a backup first, then import it in the hosted journal to transfer your entries.'}</p>
+      ${!hosted ? '<button class="btn outline full" data-action="export">Download backup</button>' : ''}
       <a class="btn full" href="${esc(url.href)}">Continue to sign-in</a>`);
   }
   document.addEventListener('click', (event) => {
@@ -366,10 +466,13 @@
     }
     if (action === 'return-private') returnPrivate();
     if (action === 'signin') signInDialog();
+    if (action === 'cloud-save') saveCloud(true);
+    if (action === 'cloud-load') loadCloud();
+    if (action === 'signout') { clearTimeout(syncTimer); syncPreference(false); }
     if (action === 'erase') dialog('Erase local data', '<p>This permanently removes your private journal from this browser. Export a backup first if you want to keep it.</p><button class="btn full" data-action="confirm-erase">Erase my local data</button>');
     if (action === 'confirm-erase') {
       try { localStorage.removeItem(storageKey); } catch (_) { notify('Could not remove browser storage.'); return; }
-      assistantMessages = []; privateData = null; demo = false; data = emptyData(); selectedMood = 0; modal.close(); render(); notify('Local data erased.');
+      clearTimeout(syncTimer); syncPreference(false); assistantMessages = []; privateData = null; demo = false; data = emptyData(); selectedMood = 0; modal.close(); render(); notify('Local data erased.');
     }
     if (action === 'export') {
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}));
@@ -412,4 +515,5 @@
   const existingToday = data.entries.find(e => e.date === today);
   if (existingToday) selectedMood = existingToday.mood;
   render();
+  initializeCloud();
 })();

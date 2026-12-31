@@ -11,6 +11,7 @@ export async function DELETE() {
       await tx.chatGenerationAttempt.deleteMany({ where: { userId } })
       await tx.healthKnowledgeChunk.deleteMany({ where: { userId } })
       await tx.aiPreference.deleteMany({ where: { userId } })
+      await tx.browserJournal.deleteMany({ where: { userId } })
       await tx.activityLog.deleteMany({ where: { userId } })
       await tx.calendarEvent.deleteMany({ where: { userId } })
       await tx.reminder.deleteMany({ where: { userId } })

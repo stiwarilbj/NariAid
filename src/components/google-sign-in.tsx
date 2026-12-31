@@ -3,14 +3,14 @@
 import { useState } from 'react'
 import { signIn } from 'next-auth/react'
 
-export default function GoogleSignIn() {
+export default function GoogleSignIn({ callbackUrl = '/' }: { callbackUrl?: string }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
   async function handleSignIn() {
     setPending(true)
     setError(false)
     try {
-      await signIn('google', { callbackUrl: '/' })
+      await signIn('google', { callbackUrl })
     } catch {
       setError(true)
       setPending(false)

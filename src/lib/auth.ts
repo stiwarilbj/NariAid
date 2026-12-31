@@ -1,6 +1,7 @@
 import { getServerSession, type NextAuthOptions } from 'next-auth'
 import GoogleProvider from 'next-auth/providers/google'
 import { db } from '@/lib/db'
+import { isGoogleSignInConfigured } from '@/lib/auth-config'
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase()
@@ -16,12 +17,12 @@ export const authOptions: NextAuthOptions = {
     strategy: 'jwt',
     maxAge: 30 * 24 * 60 * 60,
   },
-  providers: [
+  providers: isGoogleSignInConfigured() ? [
     GoogleProvider({
       clientId: process.env.GOOGLE_CLIENT_ID ?? '',
       clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? '',
     }),
-  ],
+  ] : [],
   callbacks: {
     async signIn({ account, profile }) {
       if (account?.provider !== 'google') return false

@@ -22,6 +22,7 @@ model AppUser {
   chatMessages       ChatMessage[]
   chatConversations  ChatConversation[]
   aiPreference       AiPreference?
+  browserJournal     BrowserJournal?
   knowledgeChunks    HealthKnowledgeChunk[]
   generationAttempts ChatGenerationAttempt[]
   createdAt          DateTime                @default(now())
@@ -211,4 +212,12 @@ model ChatGenerationAttempt {
 
   @@index([conversationId, createdAt])
   @@index([userId, createdAt])
+}
+
+model BrowserJournal {
+  userId    String   @id
+  user      AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payload   Json
+  revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
 }

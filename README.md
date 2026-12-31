@@ -4,7 +4,7 @@ A private cycle and wellness journal with a calendar, insights and Ask Nari.
 
 **[Open NariAid on GitHub Pages](https://stiwarilbj.github.io/NariAid/)**
 
-Pages works without an account. Ask Nari searches your current browser journal locally. Use **Privacy** to export, import or erase entries. Browser storage can be cleared, so keep a backup.
+Pages works without an account. Ask Nari searches your browser journal locally. Use **Privacy** to export, import or erase entries. To sync across devices, sign in on the hosted app and choose **Save to cloud** or **Load cloud journal** in Privacy. On Pages, export a backup first and import it in the hosted journal. Sync is opt-in and detects conflicting updates.
 
 ## Run the full app
 
@@ -14,9 +14,9 @@ cp .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:3000`. Set `DATABASE_URL` to PostgreSQL with pgvector support, then initialize a new development database with `npm run db:setup`. For an existing database, review and apply the appropriate migrations first. `npm run rag:backfill` rebuilds the local retrieval index.
+Open `http://localhost:3000`. Set `DATABASE_URL` to a PostgreSQL database with pgvector support. For a new database, run `npm run db:setup` to apply migrations. For an existing database, back it up and review its migration history before applying `npm run db:deploy`. Databases previously initialized with `db push` need to be baselined with Prisma Migrate before deployment.
 
-Google sign-in is optional. Set `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to enable it. Register `http://localhost:3000/api/auth/callback/google` as an authorized redirect URI for local development. Cloud and browser journals remain separate.
+Google sign-in is optional. Set `NEXTAUTH_SECRET` to a random secret of at least 32 characters, `NEXTAUTH_URL` to the public origin, and `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to a Google Web application OAuth client. Register `http://localhost:3000/api/auth/callback/google` for local development and `https://YOUR-HOST/api/auth/callback/google` for production. Keep credentials in server environment settings. After updating them, redeploy. The full dashboard and browser journal store their entries separately.
 
 ## AI and deployment
 
